@@ -330,3 +330,148 @@ class DatasetMonthlyUsage(db.Model):
 
     def __repr__(self) -> str:
         return f"<DatasetMonthlyUsage {self.client_id} {self.year}-{self.month:02d}: {self.energy_kwh:.2f} kWh>"
+
+
+# ==========================================================================
+# Multi-Source Smart Electricity Intelligence Platform Models
+# ==========================================================================
+
+
+class DataSource(db.Model):
+    """Metadata, licensing, validation & import status for each external dataset."""
+
+    __tablename__ = "data_sources"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_key = db.Column(db.String(40), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(160), nullable=False)
+    url = db.Column(db.String(300), nullable=False)
+    license_name = db.Column(db.String(120), nullable=False, default="Verify at source")
+    license_url = db.Column(db.String(300), nullable=True)
+    attribution = db.Column(db.Text, nullable=True)
+    geographic_coverage = db.Column(db.String(120), nullable=False, default="India")
+    data_frequency = db.Column(db.String(80), nullable=False, default="Daily")
+    measurement_unit = db.Column(db.String(80), nullable=False, default="MW / MU")
+    date_range_text = db.Column(db.String(80), nullable=True)
+    record_count = db.Column(db.Integer, nullable=False, default=0)
+    file_count = db.Column(db.Integer, nullable=False, default=0)
+    validation_status = db.Column(db.String(30), nullable=False, default="pending")
+    processing_status = db.Column(db.String(30), nullable=False, default="idle")
+    last_import_at = db.Column(db.DateTime, nullable=True)
+    notes = db.Column(db.Text, nullable=True)
+    raw_dir = db.Column(db.String(200), nullable=True)
+
+    logs = db.relationship(
+        "DatasetImportLog",
+        backref="source",
+        lazy=True,
+        cascade="all, delete-orphan",
+        order_by="desc(DatasetImportLog.created_at)",
+    )
+
+
+class DatasetImportLog(db.Model):
+    """Audit log of every dataset import, validation, or refresh attempt."""
+
+    __tablename__ = "dataset_import_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_key = db.Column(
+        db.String(40),
+        db.ForeignKey("data_sources.source_key"),
+        nullable=False,
+        index=True,
+    )
+    filename = db.Column(db.String(200), nullable=True)
+    status = db.Column(db.String(24), nullable=False)  # success, warning, error, manual
+    records_imported = db.Column(db.Integer, nullable=False, default=0)
+    records_skipped = db.Column(db.Integer, nullable=False, default=0)
+    missing_values_count = db.Column(db.Integer, nullable=False, default=0)
+    duplicates_removed = db.Column(db.Integer, nullable=False, default=0)
+    message = db.Column(db.Text, nullable=True)
+    triggered_by = db.Column(db.String(80), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class ProcessedMetric(db.Model):
+    """Compact processed time-series aggregates kept separate by source & region."""
+
+    __tablename__ = "processed_metrics"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "source_key",
+            "dataset_name",
+            "region",
+            "period_date",
+            "metric_name",
+            name="uq_processed_metric",
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_key = db.Column(db.String(40), nullable=False, index=True)
+    dataset_name = db.Column(db.String(80), nullable=False, index=True)
+    region = db.Column(db.String(80), nullable=False, index=True, default="India")
+    period_date = db.Column(db.Date, nullable=False, index=True)
+    year = db.Column(db.Integer, nullable=False, index=True)
+    month = db.Column(db.Integer, nullable=False)
+    metric_name = db.Column(db.String(80), nullable=False, index=True)
+    metric_value = db.Column(db.Float, nullable=False)
+    unit = db.Column(db.String(40), nullable=False, default="")
+    extra_json = db.Column(db.Text, nullable=True)
+
+
+class ForecastResult(db.Model):
+    """Trained ML model evaluation metrics (MAE, RMSE, R2) and future forecasts."""
+
+    __tablename__ = "forecast_results"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_key = db.Column(db.String(40), nullable=False, index=True)
+    target_name = db.Column(db.String(100), nullable=False, index=True)
+    region = db.Column(db.String(80), nullable=False, default="India")
+    model_name = db.Column(db.String(100), nullable=False)
+    train_size = db.Column(db.Integer, nullable=False, default=0)
+    test_size = db.Column(db.Integer, nullable=False, default=0)
+    mae = db.Column(db.Float, nullable=False, default=0.0)
+    rmse = db.Column(db.Float, nullable=False, default=0.0)
+    r2_score = db.Column(db.Float, nullable=False, default=0.0)
+    unit = db.Column(db.String(40), nullable=False, default="")
+    features_used = db.Column(db.Text, nullable=True)
+    forecast_json = db.Column(db.Text, nullable=False, default="[]")
+    eval_json = db.Column(db.Text, nullable=False, default="[]")
+    trained_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class AnomalyResult(db.Model):
+    """Detected real anomalies in grid frequency, demand, or state consumption."""
+
+    __tablename__ = "anomaly_results"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_key = db.Column(db.String(40), nullable=False, index=True)
+    dataset_name = db.Column(db.String(80), nullable=False)
+    region = db.Column(db.String(80), nullable=False, default="India")
+    anomaly_date = db.Column(db.Date, nullable=False, index=True)
+    metric_name = db.Column(db.String(80), nullable=False)
+    actual_value = db.Column(db.Float, nullable=False)
+    expected_value = db.Column(db.Float, nullable=True)
+    unit = db.Column(db.String(40), nullable=False, default="")
+    severity = db.Column(db.String(20), nullable=False, default="warning")
+    anomaly_type = db.Column(db.String(60), nullable=False, default="statistical")
+    description = db.Column(db.Text, nullable=True)
+    detected_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class AdminActivityLog(db.Model):
+    """Audit trail of administrator actions."""
+
+    __tablename__ = "admin_activity_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    admin_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    admin_email = db.Column(db.String(150), nullable=True)
+    action = db.Column(db.String(80), nullable=False)
+    target = db.Column(db.String(160), nullable=True)
+    details = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)

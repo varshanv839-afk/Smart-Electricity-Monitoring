@@ -6,6 +6,27 @@ A full-stack web application built with **Python Flask**, **SQLite**, **Bootstra
 
 ---
 
+## Multi-Source Electricity Intelligence Platform (v2)
+
+This upgraded system integrates multiple real electricity datasets as **independent, properly labeled sources** while preserving all existing household billing features:
+
+| Source | Status | License | Raw Folder | Notes |
+| --- | --- | --- | --- | --- |
+| **Grid-Sentinel National Grid** (`github.com/Deducinnamoroll/Grid-Sentinel`) | **Integrated & Active** (95,957 processed rows from 11 downloaded CSVs) | CC BY-SA 4.0 | `data/grid_sentinel/` | National demand, solar/wind/hydro mix, 15-min SCADA frequency (Hz), state demand incl. Karnataka, daily weather |
+| **UCI ElectricityLoadDiagrams2011–2014** | **Integrated & Active** (12 real meters, 12,038 daily / 408 monthly rows) | CC BY 4.0 | `data/raw/` | 15-min kW converted accurately via `kWh = kW × 0.25` |
+| **Mendeley India Electricity Data** (`10.17632/y58jknpgs8`, v2) | **Importer Ready (Manual Download Required)** | CC BY 4.0 | `data/mendeley/` | Public API returned HTTP 400 on automated listing. Drop CSV/XLSX files into `data/mendeley/` and click **Refresh** in Admin Data Management |
+| **Zenodo Indian State Electricity Data** (`10.5281/zenodo.14983362`) | **Importer Ready (Manual Download Required)** | CC BY 4.0 | `data/zenodo/` | Zenodo API timed out during automated fetch. Drop `Karnataka.csv`, `corrected_daily_energy_met_MU.csv`, `corrected_peak_met_MW.csv`, `corrected_peak_unmet_MW.csv` into `data/zenodo/` and click **Refresh** |
+| **BESCOM OpenCity Bengaluru Data** | **Importer Ready (Manual Download Required)** | Verify per dataset | `data/bescom/` | OpenCity API returned HTTP 403 to automated requests. Drop Consumption, EV, LT Lines, and HT Lines CSVs into `data/bescom/` and click **Refresh** |
+
+### New Dashboards & ML Capabilities
+- **National Grid Dashboard** (`/intelligence/national`): Daily peak demand, energy met, IEGC grid frequency stability (49.90–50.05 Hz), solar/wind/hydro generation mix, detected anomalies, and chronological ML forecast with real **MAE, RMSE & R²**.
+- **Karnataka State Dashboard** (`/intelligence/karnataka`): Karnataka daily energy & peak demand, temperature-demand Pearson `r` scatter correlation, state-wise benchmark bar chart, and 7-day Karnataka ML demand forecast.
+- **BESCOM Bengaluru Dashboard** (`/intelligence/bescom`): Displays real FY-aggregated consumption, EV charging, revenue, and LT/HT infrastructure tables once CSVs are placed in `data/bescom/`.
+- **Data Sources & Credits Page** (`/intelligence/credits`): Full CC BY 4.0 / CC BY-SA 4.0 / OpenCity provenance & licensing documentation.
+- **Light / Dark Theme Toggle**: Persisted in `localStorage` across every page.
+
+---
+
 ### Real Historical Dataset Integration (UCI ElectricityLoadDiagrams2011–2014)
 - **Official Source**: [UCI Machine Learning Repository – Dataset #321](https://archive.ics.uci.edu/dataset/321/electricityloaddiagrams2011)
 - **Streaming Preprocessor**: [import_dataset.py](import_dataset.py) & [utils/dataset_loader.py](utils/dataset_loader.py) stream `LD2011_2014.txt` directly from the ZIP archive without loading the full file into memory.

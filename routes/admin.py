@@ -13,8 +13,11 @@ from flask import (
 )
 
 from models import (
+    AdminActivityLog,
     Bill,
+    DataSource,
     DatasetClient,
+    DatasetImportLog,
     MeterReading,
     Notification,
     TariffSlab,
@@ -23,6 +26,7 @@ from models import (
 )
 from utils.auth_helpers import admin_required, get_current_user
 from utils.billing import validate_slab_range
+from utils.data_standardization import ensure_data_sources_registered
 from utils.dataset_loader import import_custom_csv
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -465,17 +469,73 @@ def delete_notification(notification_id: int):
 @admin_bp.route("/datasets")
 @admin_required
 def datasets():
+    ensure_data_sources_registered()
     clients = DatasetClient.query.order_by(
         DatasetClient.source.asc(), DatasetClient.client_code.asc()
     ).all()
     total_days = sum(c.record_days for c in clients)
     total_kwh = round(sum(c.total_kwh for c in clients), 1)
+    sources = DataSource.query.order_by(DataSource.id.asc()).all()
+    import_logs = DatasetImportLog.query.order_by(DatasetImportLog.created_at.desc()).limit(25).all()
+    activity_logs = AdminActivityLog.query.order_by(AdminActivityLog.created_at.desc()).limit(15).all()
     return render_template(
         "admin/datasets.html",
         clients=clients,
         total_days=total_days,
         total_kwh=total_kwh,
+        sources=sources,
+        import_logs=import_logs,
+        activity_logs=activity_logs,
     )
+
+
+@admin_bp.route("/datasets/refresh/<source_key>", methods=["POST"])
+@admin_required
+def refresh_data_source(source_key: str):
+    admin = get_current_user()
+    from utils.anomaly_detection import detect_metric_anomalies
+    from utils.data_importers import (
+        import_bescom_directory,
+        import_grid_sentinel_directory,
+        import_mendeley_directory,
+        import_zenodo_directory,
+    )
+    from utils.forecasting import train_demand_forecast_model
+
+    dispatch = {
+        "mendeley": lambda: import_mendeley_directory("data/mendeley", triggered_by=admin.email),
+        "zenodo": lambda: import_zenodo_directory("data/zenodo", triggered_by=admin.email),
+        "grid_sentinel": lambda: import_grid_sentinel_directory("data/grid_sentinel", triggered_by=admin.email),
+        "bescom": lambda: import_bescom_directory("data/bescom", triggered_by=admin.email),
+    }
+    if source_key not in dispatch:
+        flash("Unsupported data source key.", "danger")
+        return redirect(url_for("admin.datasets"))
+
+    res = dispatch[source_key]()
+    if source_key == "grid_sentinel" and res.get("status") == "success":
+        detect_metric_anomalies("grid_sentinel", "study2_scada", "India", "scada_freq_avg_hz", "Hz", expected_band=(49.90, 50.05))
+        detect_metric_anomalies("grid_sentinel", "study1_daily", "India", "national_demand_mw", "MW")
+        detect_metric_anomalies("grid_sentinel", "study3_states", "Karnataka", "state_energy_met_mu", "MU")
+        train_demand_forecast_model("grid_sentinel", "national_demand_mw", "India", "national_demand_mw", "MW", weather_metric_name="avg_temp_c", weather_region="India")
+        train_demand_forecast_model("grid_sentinel", "state_energy_met_mu", "Karnataka", "state_energy_met_mu", "MU", weather_metric_name="avg_temp_c", weather_region="Karnataka")
+
+    db.session.add(AdminActivityLog(
+        admin_id=admin.id,
+        admin_email=admin.email,
+        action="refresh_dataset",
+        target=source_key,
+        details=str(res),
+    ))
+    db.session.commit()
+
+    if res.get("status") == "success":
+        flash(f"Refreshed '{source_key}': {res.get('imported', 0):,} processed metrics imported.", "success")
+    elif res.get("status") == "manual":
+        flash(res.get("message", f"No raw files found yet for '{source_key}'."), "warning")
+    else:
+        flash(res.get("message", f"Refresh completed with warnings for '{source_key}'."), "warning")
+    return redirect(url_for("admin.datasets"))
 
 
 @admin_bp.route("/datasets/import-csv", methods=["POST"])

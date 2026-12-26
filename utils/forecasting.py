@@ -259,3 +259,197 @@ def compute_historical_insights(monthly_records: list, daily_records: list = Non
         "latest_yoy_pct": latest_yoy,
         "recommendations": recs,
     }
+
+
+# ==========================================================================
+# Real ML Demand Forecasting (Chronological Split, MAE / RMSE / R²)
+# ==========================================================================
+
+
+def train_demand_forecast_model(
+    source_key: str,
+    target_name: str,
+    region: str,
+    metric_name: str,
+    unit: str,
+    weather_metric_name: str = None,
+    weather_region: str = None,
+    horizon_days: int = 7,
+) -> dict | None:
+    """
+    Train a real regression model using lag, calendar, and optional weather features
+    with a STRICT chronological 80/20 train/test split (no data leakage).
+
+    Uses RandomForestRegressor when scikit-learn is available, otherwise uses
+    exact closed-form Ridge Regression implemented in numpy.
+    Stores real MAE, RMSE, R², test-set actual vs predicted, and future forecast
+    in the `forecast_results` table.
+    """
+    import json
+    from datetime import timedelta
+
+    import numpy as np
+    import pandas as pd
+
+    from models import ForecastResult, ProcessedMetric, db
+
+    try:
+        from sklearn.ensemble import RandomForestRegressor
+
+        has_sklearn = True
+    except ImportError:
+        has_sklearn = False
+
+    rows = (
+        ProcessedMetric.query.filter_by(
+            source_key=source_key, region=region, metric_name=metric_name
+        )
+        .order_by(ProcessedMetric.period_date.asc())
+        .all()
+    )
+    if len(rows) < 60:
+        return None
+
+    df = pd.DataFrame(
+        [{"date": r.period_date, "y": float(r.metric_value)} for r in rows]
+    ).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
+
+    # Optional weather alignment by date (never fabricates weather!)
+    features = ["lag_1", "lag_7", "roll_7", "dow", "sin_m", "cos_m"]
+    if weather_metric_name:
+        w_rows = (
+            ProcessedMetric.query.filter_by(
+                region=weather_region or region, metric_name=weather_metric_name
+            )
+            .order_by(ProcessedMetric.period_date.asc())
+            .all()
+        )
+        if w_rows:
+            wdf = pd.DataFrame(
+                [{"date": r.period_date, "temp": float(r.metric_value)} for r in w_rows]
+            ).drop_duplicates(subset=["date"])
+            df = df.merge(wdf, on="date", how="left")
+            if df["temp"].notna().sum() >= len(df) * 0.6:
+                df["temp"] = df["temp"].ffill().bfill()
+                features.append("temp")
+
+    dt = pd.to_datetime(df["date"])
+    df["lag_1"] = df["y"].shift(1)
+    df["lag_7"] = df["y"].shift(7)
+    df["roll_7"] = df["y"].shift(1).rolling(7).mean()
+    df["dow"] = dt.dt.dayofweek.astype(float)
+    df["sin_m"] = np.sin(2 * np.pi * dt.dt.month / 12.0)
+    df["cos_m"] = np.cos(2 * np.pi * dt.dt.month / 12.0)
+
+    model_df = df.dropna(subset=features + ["y"]).reset_index(drop=True)
+    if len(model_df) < 40:
+        return None
+
+    # STRICT chronological 80/20 split
+    split_idx = int(len(model_df) * 0.80)
+    train_df = model_df.iloc[:split_idx]
+    test_df = model_df.iloc[split_idx:]
+
+    X_train = train_df[features].to_numpy(dtype=float)
+    y_train = train_df["y"].to_numpy(dtype=float)
+    X_test = test_df[features].to_numpy(dtype=float)
+    y_test = test_df["y"].to_numpy(dtype=float)
+
+    if has_sklearn:
+        model_name = "RandomForestRegressor (scikit-learn)"
+        model = RandomForestRegressor(n_estimators=120, max_depth=10, random_state=42)
+        model.fit(X_train, y_train)
+        y_pred = model.predict(X_test)
+
+        def predict_one(x_row):
+            return float(model.predict(x_row.reshape(1, -1))[0])
+    else:
+        model_name = "Ridge Regression (Standardized, numpy)"
+        mu = X_train.mean(axis=0)
+        sd = X_train.std(axis=0)
+        sd[sd == 0] = 1.0
+        Xt_s = (X_train - mu) / sd
+        Xte_s = (X_test - mu) / sd
+        # Add intercept column
+        A = np.column_stack([np.ones(len(Xt_s)), Xt_s])
+        Ate = np.column_stack([np.ones(len(Xte_s)), Xte_s])
+        lam = 1.0
+        reg = np.eye(A.shape[1]) * lam
+        reg[0, 0] = 0.0
+        w = np.linalg.solve(A.T @ A + reg, A.T @ y_train)
+        y_pred = Ate @ w
+
+        def predict_one(x_row):
+            xs = (x_row - mu) / sd
+            return float(np.concatenate([[1.0], xs]) @ w)
+
+    # Real evaluation metrics
+    mae = float(np.mean(np.abs(y_test - y_pred)))
+    rmse = float(np.sqrt(np.mean((y_test - y_pred) ** 2)))
+    ss_res = float(np.sum((y_test - y_pred) ** 2))
+    ss_tot = float(np.sum((y_test - np.mean(y_test)) ** 2))
+    r2 = float(1.0 - ss_res / ss_tot) if ss_tot > 0 else 0.0
+
+    # Store last 45 test-set comparisons for Actual vs Predicted chart
+    eval_slice = slice(max(0, len(test_df) - 45), len(test_df))
+    eval_points = [
+        {
+            "date": test_df.iloc[i]["date"].isoformat(),
+            "actual": round(float(y_test[i]), 2),
+            "predicted": round(float(y_pred[i]), 2),
+        }
+        for i in range(*eval_slice.indices(len(test_df)))
+    ]
+
+    # Iterative horizon forecast from real latest history
+    history_y = list(model_df["y"].to_numpy(dtype=float))
+    last_date = model_df["date"].iloc[-1]
+    last_temp = float(model_df["temp"].iloc[-1]) if "temp" in features else None
+    future_points = []
+    for step in range(1, horizon_days + 1):
+        fd = last_date + timedelta(days=step)
+        row_vals = [
+            history_y[-1],
+            history_y[-7] if len(history_y) >= 7 else history_y[0],
+            float(np.mean(history_y[-7:])),
+            float(fd.weekday()),
+            float(np.sin(2 * np.pi * fd.month / 12.0)),
+            float(np.cos(2 * np.pi * fd.month / 12.0)),
+        ]
+        if last_temp is not None:
+            row_vals.append(last_temp)
+        pred_val = max(0.0, predict_one(np.array(row_vals, dtype=float)))
+        history_y.append(pred_val)
+        future_points.append({"date": fd.isoformat(), "predicted": round(pred_val, 2)})
+
+    # Upsert ForecastResult
+    ForecastResult.query.filter_by(
+        source_key=source_key, target_name=target_name, region=region
+    ).delete()
+    fr = ForecastResult(
+        source_key=source_key,
+        target_name=target_name,
+        region=region,
+        model_name=model_name,
+        train_size=len(train_df),
+        test_size=len(test_df),
+        mae=round(mae, 3),
+        rmse=round(rmse, 3),
+        r2_score=round(r2, 4),
+        unit=unit,
+        features_used=", ".join(features),
+        forecast_json=json.dumps(future_points),
+        eval_json=json.dumps(eval_points),
+    )
+    db.session.add(fr)
+    db.session.commit()
+    return {
+        "model_name": model_name,
+        "train_size": len(train_df),
+        "test_size": len(test_df),
+        "mae": round(mae, 3),
+        "rmse": round(rmse, 3),
+        "r2_score": round(r2, 4),
+        "eval_points": eval_points,
+        "future_points": future_points,
+    }

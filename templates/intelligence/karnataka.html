@@ -1,0 +1,140 @@
+{% extends "app_layout.html" %}
+{% block title %}Karnataka State Analytics – {{ app_name }}{% endblock %}
+{% block page_title %}Karnataka State Electricity Dashboard{% endblock %}
+{% block page_subtitle %}Daily energy demand, peak demand, weather correlation & state-wise comparison{% endblock %}
+
+{% block content %}
+<div class="panel-card p-3 mb-4">
+    <form method="GET" action="{{ url_for('intelligence.karnataka') }}" class="d-flex flex-wrap align-items-center gap-3">
+        <label class="small fw-semibold mb-0"><i class="bi bi-calendar3 text-primary me-1"></i>Filter Year:</label>
+        <select name="year" class="form-select form-select-sm" style="width: 160px;" onchange="this.form.submit()">
+            <option value="">All Years</option>
+            {% for y in years %}
+                <option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>
+            {% endfor %}
+        </select>
+        <a href="{{ url_for('intelligence.karnataka') }}" class="btn btn-light btn-sm border">Reset</a>
+        <span class="ms-auto small text-muted">
+            Active Source: <strong class="text-primary">{{ primary_source|replace('_', ' ')|title }}</strong>
+            {% if zen_source and zen_source.processing_status != 'ready' %}
+                &bull; <span class="badge badge-soft-amber">Zenodo awaiting manual CSV drop</span>
+            {% endif %}
+        </span>
+    </form>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="kpi-label mb-1">Karnataka Avg Energy</div>
+            <div class="kpi-value">{{ "{:,.1f}".format(avg_energy) if avg_energy else "—" }} <span class="fs-6 fw-normal text-muted">MU/d</span></div>
+            <div class="small text-muted mt-1">{{ record_days }} recorded days</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-amber">
+            <div class="kpi-label mb-1">Highest Peak Met</div>
+            <div class="kpi-value">{{ "{:,.0f}".format(max_peak) if max_peak else "—" }} <span class="fs-6 fw-normal text-muted">MW</span></div>
+            <div class="small text-muted mt-1">State instantaneous peak</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label mb-1">Temp–Demand Corr. (r)</div>
+            <div class="kpi-value">{{ "%.3f"|format(corr_r) if corr_r is not none else "—" }}</div>
+            <div class="small text-muted mt-1">Pearson r ({{ corr_n }} aligned days)</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="kpi-label mb-1">Forecast Model R²</div>
+            <div class="kpi-value text-success">{{ "%.4f"|format(forecast.r2_score) if forecast else "—" }}</div>
+            <div class="small text-muted mt-1">{% if forecast %}MAE: {{ "%.2f"|format(forecast.mae) }} {{ forecast.unit }}{% else %}Run training{% endif %}</div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-7">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Karnataka Daily Energy Met (MU)</h5>
+            <small class="text-muted d-block mb-3">Latest 180 historical records</small>
+            <div class="chart-container"><canvas id="kaEnergyChart"></canvas></div>
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Temperature vs Energy Demand</h5>
+            <small class="text-muted d-block mb-3">Real scatter correlation (Pearson r = {{ "%.3f"|format(corr_r) if corr_r is not none else "N/A" }})</small>
+            <div class="chart-container"><canvas id="kaScatterChart"></canvas></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-7">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">State-Wise Avg Daily Energy Comparison (MU)</h5>
+            <small class="text-muted d-block mb-3">Karnataka benchmarked against major Indian states</small>
+            <div class="chart-container"><canvas id="stateCompChart"></canvas></div>
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h6 class="fw-bold mb-2">Karnataka 7-Day ML Forecast</h6>
+            {% if forecast %}
+            <div class="small text-muted mb-3">{{ forecast.model_name }} &bull; RMSE: <strong>{{ "%.2f"|format(forecast.rmse) }} {{ forecast.unit }}</strong></div>
+            {% for fp in forecast_points %}
+            <div class="d-flex justify-content-between py-2 border-bottom small">
+                <span class="fw-semibold">{{ fp.date }}</span>
+                <span class="fw-bold text-success">{{ "%.2f"|format(fp.predicted) }} {{ forecast.unit }}</span>
+            </div>
+            {% endfor %}
+            {% else %}
+            <p class="small text-muted">No trained Karnataka forecast available yet.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const q = new URLSearchParams({ {% if selected_year %}year: "{{ selected_year }}"{% endif %} });
+    fetch("{{ url_for('intelligence.api_karnataka') }}?" + q.toString())
+        .then(r => r.json())
+        .then(d => {
+            if (d.energy.labels.length) {
+                new Chart(document.getElementById("kaEnergyChart"), {
+                    type: "line",
+                    data: { labels: d.energy.labels, datasets: [{ label: "Karnataka Energy Met (MU)", data: d.energy.values, borderColor: "#0f4c81", backgroundColor: "rgba(15,76,129,0.12)", fill: true, tension: 0.25, pointRadius: 0 }] },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } } } }
+                });
+            }
+            if (d.weather_scatter.length) {
+                new Chart(document.getElementById("kaScatterChart"), {
+                    type: "scatter",
+                    data: { datasets: [{ label: "Temp (°C) vs Energy (MU)", data: d.weather_scatter, backgroundColor: "rgba(16,185,129,0.68)", pointRadius: 4 }] },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { x: { title: { display: true, text: "Temperature (°C)" } }, y: { title: { display: true, text: "Energy Met (MU)" } } } }
+                });
+            }
+            if (d.states.labels.length) {
+                new Chart(document.getElementById("stateCompChart"), {
+                    type: "bar",
+                    data: {
+                        labels: d.states.labels,
+                        datasets: [{
+                            label: "Avg Daily Energy (MU)",
+                            data: d.states.values,
+                            backgroundColor: d.states.labels.map(s => s === "Karnataka" ? "#10b981" : "rgba(29,111,184,0.82)"),
+                            borderRadius: 6
+                        }]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, indexAxis: "y", plugins: { legend: { display: false } } }
+                });
+            }
+        });
+});
+</script>
+{% endblock %}

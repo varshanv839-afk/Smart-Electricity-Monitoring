@@ -1,0 +1,224 @@
+{% extends "app_layout.html" %}
+{% block title %}National Grid Dashboard – {{ app_name }}{% endblock %}
+{% block page_title %}National Electricity Grid Intelligence{% endblock %}
+{% block page_subtitle %}Real Grid-Sentinel (NLDC/Grid-India) & Mendeley national demand, generation mix, frequency stability & ML forecast{% endblock %}
+
+{% block content %}
+<div class="alert border-0 shadow-sm mb-4 small d-flex align-items-center gap-2" style="background:#eef6ff; color:#0f4c81;">
+    <i class="bi bi-shield-check fs-5"></i>
+    <div>
+        <strong>Measurement Integrity:</strong> This dashboard displays <strong>national-level power grid data</strong> (MW, MU, Hz) — never household meter readings. Grid frequency (Hz) reflects grid balance around 50.00 Hz and is never used to calculate household electricity bills.
+    </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="panel-card p-3 mb-4">
+    <form method="GET" action="{{ url_for('intelligence.national') }}" class="d-flex flex-wrap align-items-center gap-3">
+        <label class="small fw-semibold mb-0"><i class="bi bi-calendar3 text-primary me-1"></i>Filter Year:</label>
+        <select name="year" class="form-select form-select-sm" style="width: 160px;" onchange="this.form.submit()">
+            <option value="">All Years</option>
+            {% for y in years %}
+                <option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>
+            {% endfor %}
+        </select>
+        <a href="{{ url_for('intelligence.national') }}" class="btn btn-light btn-sm border">Reset</a>
+        <span class="ms-auto small text-muted">
+            Source: <strong>Grid-Sentinel (CC BY-SA 4.0)</strong>
+            {% if md_source and md_source.processing_status == 'ready' %} + <strong>Mendeley (CC BY 4.0)</strong>{% endif %}
+        </span>
+    </form>
+</div>
+
+<!-- KPI Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="kpi-label mb-1">Latest Max Demand</div>
+            <div class="kpi-value">{{ "{:,.0f}".format(latest_demand) if latest_demand else "—" }} <span class="fs-6 fw-normal text-muted">MW</span></div>
+            <div class="small text-muted mt-1">Peak in view: {{ "{:,.0f}".format(peak_demand) if peak_demand else "—" }} MW</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label mb-1">Avg Daily Energy Met</div>
+            <div class="kpi-value">{{ "{:,.1f}".format(avg_energy) if avg_energy else "—" }} <span class="fs-6 fw-normal text-muted">MU</span></div>
+            <div class="small text-muted mt-1">Million Units / day (1 MU = 1 GWh)</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-amber">
+            <div class="kpi-label mb-1">Avg Grid Frequency</div>
+            <div class="kpi-value">{{ "%.4f"|format(avg_freq) if avg_freq else "—" }} <span class="fs-6 fw-normal text-muted">Hz</span></div>
+            <div class="small text-muted mt-1">IEGC Normal Band: 49.90–50.05 Hz</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card {% if anomalies %}kpi-red{% else %}kpi-green{% endif %}">
+            <div class="kpi-label mb-1">Detected Anomalies</div>
+            <div class="kpi-value">{{ anomalies|length }}</div>
+            <div class="small text-muted mt-1">Frequency excursions & demand spikes</div>
+        </div>
+    </div>
+</div>
+
+<!-- National Demand & Generation Mix Charts -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-7">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">National Daily Peak Demand Met (MW)</h5>
+            <small class="text-muted d-block mb-3">Latest 180 records from NLDC / Grid-Sentinel</small>
+            <div class="chart-container"><canvas id="natDemandChart"></canvas></div>
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Grid Frequency Stability (Hz)</h5>
+            <small class="text-muted d-block mb-3">Nominal 50.00 Hz with IEGC normal band reference</small>
+            <div class="chart-container"><canvas id="natFreqChart"></canvas></div>
+        </div>
+    </div>
+</div>
+
+<!-- Generation Mix -->
+<div class="panel-card p-4 mb-4">
+    <h5 class="fw-bold mb-0">Generation Mix: Solar, Wind & Hydro (MU/day)</h5>
+    <small class="text-muted d-block mb-3">Renewable & hydro contribution to India's daily energy met</small>
+    <div class="chart-container"><canvas id="natMixChart"></canvas></div>
+</div>
+
+<!-- ML Forecast Metrics & Actual vs Predicted -->
+{% if forecast %}
+<div class="row g-4 mb-4">
+    <div class="col-lg-8">
+        <div class="panel-card p-4 h-100">
+            <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                <div>
+                    <h5 class="fw-bold mb-0">ML Demand Forecast: Actual vs Predicted (Test Set)</h5>
+                    <small class="text-muted">{{ forecast.model_name }} &bull; Chronological 80/20 split ({{ forecast.train_size }} train / {{ forecast.test_size }} test)</small>
+                </div>
+                <span class="badge badge-soft-green rounded-pill px-3 py-1">R² = {{ "%.4f"|format(forecast.r2_score) }}</span>
+            </div>
+            <div class="chart-container"><canvas id="natEvalChart"></canvas></div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="panel-card p-4 h-100">
+            <h6 class="fw-bold mb-3">Model Evaluation Metrics</h6>
+            <div class="p-3 rounded-3 bg-light mb-2 d-flex justify-content-between">
+                <span class="small text-muted">MAE (Mean Abs. Error)</span>
+                <strong class="text-primary">{{ "{:,.2f}".format(forecast.mae) }} {{ forecast.unit }}</strong>
+            </div>
+            <div class="p-3 rounded-3 bg-light mb-2 d-flex justify-content-between">
+                <span class="small text-muted">RMSE (Root Mean Sq.)</span>
+                <strong class="text-primary">{{ "{:,.2f}".format(forecast.rmse) }} {{ forecast.unit }}</strong>
+            </div>
+            <div class="p-3 rounded-3 bg-light mb-3 d-flex justify-content-between">
+                <span class="small text-muted">R² Score</span>
+                <strong class="text-success">{{ "%.4f"|format(forecast.r2_score) }}</strong>
+            </div>
+            <div class="small text-muted mb-2 fw-semibold">Next 7-Day Forecast ({{ forecast.unit }}):</div>
+            <div class="small" style="max-height:175px; overflow-y:auto;">
+                {% for fp in forecast_points %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                    <span>{{ fp.date }}</span>
+                    <strong class="text-success">{{ "{:,.0f}".format(fp.predicted) }} {{ forecast.unit }}</strong>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Detected Grid Anomalies Table -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+        <div>
+            <h6 class="fw-bold mb-0">Detected Grid Anomalies</h6>
+            <small class="text-muted">Frequency excursions outside 49.90–50.05 Hz and unusual demand spikes/drops</small>
+        </div>
+        <span class="badge badge-soft-red rounded-pill px-3">{{ anomalies|length }} Recent</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr><th>Date</th><th>Metric</th><th class="text-end">Actual</th><th class="text-end">Expected</th><th>Severity</th><th>Details</th></tr>
+            </thead>
+            <tbody>
+                {% for a in anomalies %}
+                <tr>
+                    <td class="text-nowrap fw-semibold">{{ a.anomaly_date.strftime('%d %b %Y') }}</td>
+                    <td><code>{{ a.metric_name }}</code></td>
+                    <td class="text-end fw-bold">{{ "%.2f"|format(a.actual_value) }} {{ a.unit }}</td>
+                    <td class="text-end text-muted">{{ "%.2f"|format(a.expected_value) if a.expected_value is not none else '—' }} {{ a.unit }}</td>
+                    <td><span class="badge {% if a.severity == 'critical' %}badge-soft-red{% else %}badge-soft-amber{% endif %} rounded-pill px-2">{{ a.severity|title }}</span></td>
+                    <td class="small text-muted">{{ a.description }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="text-center text-muted py-4">No anomalies detected in the current dataset.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const q = new URLSearchParams({ {% if selected_year %}year: "{{ selected_year }}"{% endif %} });
+    fetch("{{ url_for('intelligence.api_national') }}?" + q.toString())
+        .then(r => r.json())
+        .then(d => {
+            if (d.demand.labels.length) {
+                new Chart(document.getElementById("natDemandChart"), {
+                    type: "line",
+                    data: { labels: d.demand.labels, datasets: [{ label: "Max Demand Met (MW)", data: d.demand.values, borderColor: "#0f4c81", backgroundColor: "rgba(15,76,129,0.12)", fill: true, tension: 0.25, pointRadius: 0 }] },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } }, y: { beginAtZero: false } } }
+                });
+            }
+            if (d.frequency.labels.length) {
+                new Chart(document.getElementById("natFreqChart"), {
+                    type: "line",
+                    data: {
+                        labels: d.frequency.labels,
+                        datasets: [
+                            { label: "Avg Frequency (Hz)", data: d.frequency.values, borderColor: "#10b981", borderWidth: 2, tension: 0.2, pointRadius: 2 },
+                            { label: "IEGC Nominal (50.00 Hz)", data: d.frequency.labels.map(() => 50.0), borderColor: "#f59e0b", borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 }
+                        ]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { maxTicksLimit: 8 }, grid: { display: false } }, y: { suggestedMin: 49.85, suggestedMax: 50.10 } } }
+                });
+            }
+            if (d.mix.labels.length) {
+                new Chart(document.getElementById("natMixChart"), {
+                    type: "line",
+                    data: {
+                        labels: d.mix.labels,
+                        datasets: [
+                            { label: "Solar (MU)", data: d.mix.solar, borderColor: "#f59e0b", borderWidth: 2, pointRadius: 0, tension: 0.25 },
+                            { label: "Wind (MU)", data: d.mix.wind, borderColor: "#10b981", borderWidth: 2, pointRadius: 0, tension: 0.25 },
+                            { label: "Hydro (MU)", data: d.mix.hydro, borderColor: "#1d6fb8", borderWidth: 2, pointRadius: 0, tension: 0.25 }
+                        ]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { maxTicksLimit: 12 }, grid: { display: false } }, y: { beginAtZero: true } } }
+                });
+            }
+            if (d.forecast.eval && d.forecast.eval.length) {
+                const ev = d.forecast.eval;
+                new Chart(document.getElementById("natEvalChart"), {
+                    type: "line",
+                    data: {
+                        labels: ev.map(x => x.date),
+                        datasets: [
+                            { label: "Actual (MW)", data: ev.map(x => x.actual), borderColor: "#0f4c81", borderWidth: 2.2, pointRadius: 2 },
+                            { label: "Predicted (MW)", data: ev.map(x => x.predicted), borderColor: "#10b981", borderDash: [5, 4], borderWidth: 2.2, pointRadius: 2 }
+                        ]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } } } }
+                });
+            }
+        });
+});
+</script>
+{% endblock %}

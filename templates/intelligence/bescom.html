@@ -1,0 +1,54 @@
+{% extends "app_layout.html" %}
+{% block title %}BESCOM Bengaluru – {{ app_name }}{% endblock %}
+{% block page_title %}Bengaluru / BESCOM Electricity Analytics{% endblock %}
+{% block page_subtitle %}City-level consumption, EV charging growth, revenue collection, and LT/HT infrastructure data{% endblock %}
+
+{% block content %}
+{% if not has_data %}
+<div class="panel-card p-5 text-center">
+    <i class="bi bi-ev-station display-4 text-primary opacity-75 d-block mb-3"></i>
+    <h4 class="fw-bold mb-2">BESCOM OpenCity CSVs Awaiting Manual Download</h4>
+    <p class="text-muted mx-auto mb-3" style="max-width: 640px;">
+        OpenCity's automated API returned <strong>HTTP 403</strong>, so no fabricated data is shown here.
+        Download the official BESCOM CSV files (Consumption, EV Consumption, LT Lines, HT Lines) from OpenCity
+        and place them into <code>data/bescom/</code>, then click <strong>Refresh</strong> in Admin Data Management.
+    </p>
+    <div class="d-flex flex-wrap justify-content-center gap-2">
+        <a href="https://data.opencity.in/dataset/?organization=bangalore-electricity-supply-company-limited" target="_blank" rel="noopener" class="btn btn-brand">
+            <i class="bi bi-box-arrow-up-right me-1"></i>Open OpenCity BESCOM Portal
+        </a>
+        {% if current_user and current_user.is_admin %}
+        <a href="{{ url_for('admin.datasets') }}" class="btn btn-eco">Go to Admin Data Manager</a>
+        {% endif %}
+    </div>
+</div>
+{% else %}
+<div class="row g-4">
+    {% for ds_name, rows in grouped.items() %}
+    <div class="col-12">
+        <div class="panel-card overflow-hidden">
+            <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 text-primary">{{ ds_name|replace('_', ' ')|title }}</h6>
+                <span class="badge badge-soft-green rounded-pill px-3">{{ rows|length }} Records</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-modern">
+                    <thead><tr><th>Fiscal Year</th><th>Metric</th><th class="text-end">Value</th><th>Unit</th></tr></thead>
+                    <tbody>
+                        {% for m in rows %}
+                        <tr>
+                            <td class="fw-semibold">FY {{ m.year }}–{{ (m.year + 1) % 100 }}</td>
+                            <td>{{ m.metric_name|replace('_', ' ')|title }}</td>
+                            <td class="text-end fw-bold text-primary">{{ "{:,.2f}".format(m.metric_value) }}</td>
+                            <td class="text-muted small">{{ m.unit }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

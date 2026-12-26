@@ -84,23 +84,43 @@
                         <i class="bi bi-lightbulb"></i><span>Saving Tips</span>
                     </a>
                 {% endif %}
+
+                <div class="sidebar-section-label">Intelligence Platform</div>
+                <a href="{{ url_for('intelligence.national') }}" class="sidebar-link {% if request.endpoint == 'intelligence.national' %}active{% endif %}">
+                    <i class="bi bi-globe-central-south-asia"></i><span>National Grid</span>
+                </a>
+                <a href="{{ url_for('intelligence.karnataka') }}" class="sidebar-link {% if request.endpoint == 'intelligence.karnataka' %}active{% endif %}">
+                    <i class="bi bi-geo-alt"></i><span>Karnataka State</span>
+                </a>
+                <a href="{{ url_for('intelligence.bescom') }}" class="sidebar-link {% if request.endpoint == 'intelligence.bescom' %}active{% endif %}">
+                    <i class="bi bi-ev-station"></i><span>BESCOM Bengaluru</span>
+                </a>
+                <a href="{{ url_for('intelligence.credits') }}" class="sidebar-link {% if request.endpoint == 'intelligence.credits' %}active{% endif %}">
+                    <i class="bi bi-patch-check"></i><span>Data Credits</span>
+                </a>
             </nav>
 
             <div class="sidebar-footer">
                 <div class="d-flex align-items-center gap-2 mb-3">
                     <div class="avatar-circle {% if current_user and not current_user.is_admin %}avatar-circle-green{% endif %}">
-                        {{ (current_user.full_name[0] if current_user else 'U')|upper }}
+                        {{ (current_user.full_name[0] if current_user else 'G')|upper }}
                     </div>
                     <div class="overflow-hidden">
-                        <div class="text-white fw-semibold small text-truncate">{{ current_user.full_name }}</div>
+                        <div class="text-white fw-semibold small text-truncate">{{ current_user.full_name if current_user else 'Guest Viewer' }}</div>
                         <div class="text-white-50 text-truncate" style="font-size: 0.74rem;">
-                            {% if current_user.is_admin %}Administrator{% else %}Meter: {{ current_user.meter_number }}{% endif %}
+                            {% if current_user and current_user.is_admin %}Administrator{% elif current_user %}Meter: {{ current_user.meter_number }}{% else %}Public Intelligence View{% endif %}
                         </div>
                     </div>
                 </div>
+                {% if current_user %}
                 <a href="{{ url_for('auth.logout') }}" class="btn btn-sm btn-outline-light w-100 d-flex align-items-center justify-content-center gap-2">
                     <i class="bi bi-box-arrow-right"></i><span>Logout</span>
                 </a>
+                {% else %}
+                <a href="{{ url_for('auth.login') }}" class="btn btn-sm btn-eco w-100 d-flex align-items-center justify-content-center gap-2">
+                    <i class="bi bi-box-arrow-in-right"></i><span>Sign In</span>
+                </a>
+                {% endif %}
             </div>
         </aside>
 
@@ -117,6 +137,9 @@
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-2">
+                    <button class="btn btn-light border btn-sm" id="themeToggleBtn" type="button" title="Toggle Light / Dark Theme">
+                        <i class="bi bi-moon-stars" id="themeToggleIcon"></i>
+                    </button>
                     {% if current_user and not current_user.is_admin %}
                         <a href="{{ url_for('user.alerts') }}" class="btn btn-light border btn-sm position-relative" title="Notifications">
                             <i class="bi bi-bell"></i>
@@ -162,6 +185,23 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
     <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+    <script>
+    (function() {
+        const saved = localStorage.getItem("spm_theme") || "light";
+        document.documentElement.setAttribute("data-theme", saved);
+        const icon = document.getElementById("themeToggleIcon");
+        if (icon) icon.className = saved === "dark" ? "bi bi-sun-fill text-warning" : "bi bi-moon-stars";
+        const btn = document.getElementById("themeToggleBtn");
+        if (btn) {
+            btn.addEventListener("click", () => {
+                const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+                document.documentElement.setAttribute("data-theme", next);
+                localStorage.setItem("spm_theme", next);
+                if (icon) icon.className = next === "dark" ? "bi bi-sun-fill text-warning" : "bi bi-moon-stars";
+            });
+        }
+    })();
+    </script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

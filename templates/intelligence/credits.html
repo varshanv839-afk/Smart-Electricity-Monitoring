@@ -1,0 +1,42 @@
+{% extends "app_layout.html" %}
+{% block title %}Data Sources & Credits – {{ app_name }}{% endblock %}
+{% block page_title %}Data Sources, Licensing & Attribution{% endblock %}
+{% block page_subtitle %}Transparent provenance, licensing compliance (CC BY 4.0 / CC BY-SA 4.0), and dataset status{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    {% for s in sources %}
+    <div class="col-lg-6">
+        <div class="panel-card p-4 h-100 d-flex flex-column">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                <h5 class="fw-bold text-primary mb-0">{{ s.name }}</h5>
+                <span class="badge {% if s.processing_status == 'ready' %}badge-soft-green{% elif s.processing_status == 'needs_manual_download' %}badge-soft-amber{% else %}badge-soft-blue{% endif %} rounded-pill px-3">
+                    {{ s.processing_status|replace('_', ' ')|title }}
+                </span>
+            </div>
+            <div class="small text-muted mb-3">
+                <i class="bi bi-geo-alt me-1"></i><strong>Coverage:</strong> {{ s.geographic_coverage }} &bull;
+                <i class="bi bi-clock me-1"></i>{{ s.data_frequency }}
+            </div>
+            <p class="small text-secondary flex-grow-1">{{ s.attribution }}</p>
+            <div class="p-3 rounded-3 bg-light small mb-3">
+                <div class="d-flex justify-content-between"><span>Measurement Unit</span><strong>{{ s.measurement_unit }}</strong></div>
+                <div class="d-flex justify-content-between"><span>Date Range</span><strong>{{ s.date_range_text or 'Not imported yet' }}</strong></div>
+                <div class="d-flex justify-content-between"><span>Processed Records</span><strong>{{ "{:,}".format(s.record_count) }}</strong></div>
+                <div class="d-flex justify-content-between"><span>License</span><strong>{{ s.license_name }}</strong></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="{{ s.url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-brand">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>Official Source
+                </a>
+                {% if s.license_url %}
+                <a href="{{ s.license_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-light border">
+                    License Details
+                </a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

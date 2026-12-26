@@ -1,0 +1,10 @@
+{
+  "title": "India Power Grid – NLDC Daily PSP Reports",
+  "id": "halcyonvector/india-power-grid-nldc-daily-psp-reports",
+  "licenses": [
+    {
+      "name": "CC-BY-SA-4.0"
+    }
+  ],
+  "keywords": ["energy", "electricity", "india", "time series analysis", "tabular"]
+}
