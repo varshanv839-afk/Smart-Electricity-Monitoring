@@ -4,7 +4,7 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 
 from config import Config
 from models import TariffSlab, db
-from routes import admin_bp, auth_bp, intel_bp, user_bp
+from routes import admin_bp, auth_bp, intel_bp, scanner_bp, user_bp
 from utils.auth_helpers import get_current_user
 from utils.billing import calculate_bill, get_active_slabs
 from utils.insights import get_user_notifications
@@ -25,6 +25,7 @@ def create_app():
     app.register_blueprint(user_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(intel_bp)
+    app.register_blueprint(scanner_bp)
 
     # Template context processor
     @app.context_processor

@@ -25,6 +25,63 @@ class User(db.Model):
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
+
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"
+
     readings = db.relationship(
         "MeterReading",
         backref="user",
@@ -79,6 +136,63 @@ class TariffSlab(db.Model):
     description = db.Column(db.String(200), nullable=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"
     updated_at = db.Column(
         db.DateTime, nullable=False, default=utcnow, onupdate=utcnow
     )
@@ -129,6 +243,63 @@ class MeterReading(db.Model):
     units_consumed = db.Column(db.Float, nullable=False)
     notes = db.Column(db.String(250), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"
 
     bill = db.relationship(
         "Bill",
@@ -202,6 +373,63 @@ class Notification(db.Model):
     is_system = db.Column(db.Boolean, nullable=False, default=False)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"
 
     creator = db.relationship("User", foreign_keys=[created_by])
     reads = db.relationship(
@@ -393,6 +621,63 @@ class DatasetImportLog(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"
+
+
 class ProcessedMetric(db.Model):
     """Compact processed time-series aggregates kept separate by source & region."""
 
@@ -475,3 +760,116 @@ class AdminActivityLog(db.Model):
     target = db.Column(db.String(160), nullable=True)
     details = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"
+
+
+# ==========================================================================
+# AI Smart Electricity Meter Photo Scanner Model
+# ==========================================================================
+
+
+class MeterScan(db.Model):
+    """Stores meter photo upload metadata, real OCR output, verification & audit state."""
+
+    __tablename__ = "meter_scans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    reading_id = db.Column(
+        db.Integer, db.ForeignKey("meter_readings.id"), nullable=True, index=True
+    )
+    # Safe UUID-based filenames stored inside instance/meter_uploads/ (non-public)
+    image_filename = db.Column(db.String(120), nullable=False)
+    processed_filename = db.Column(db.String(120), nullable=True)
+    original_filename = db.Column(db.String(200), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=False, default=0)
+
+    # OCR extraction output (never fabricated)
+    ocr_engine = db.Column(db.String(60), nullable=True)
+    ocr_raw_text = db.Column(db.Text, nullable=True)
+    extracted_reading = db.Column(db.Float, nullable=True)
+    confirmed_reading = db.Column(db.Float, nullable=True)
+    ocr_confidence = db.Column(db.Float, nullable=True)  # 0..100 when engine provides it
+    sharpness_score = db.Column(db.Float, nullable=True)  # Laplacian variance
+    is_blurry = db.Column(db.Boolean, nullable=False, default=False)
+    ocr_status = db.Column(
+        db.String(30), nullable=False, default="pending"
+    )  # success, low_confidence, unreadable, engine_unavailable, error
+    ocr_error = db.Column(db.Text, nullable=True)
+
+    # Verification & Admin Review flags
+    status = db.Column(
+        db.String(30), nullable=False, default="pending_verification"
+    )  # pending_verification, confirmed, flagged, corrected, rejected
+    was_manually_corrected = db.Column(db.Boolean, nullable=False, default=False)
+    is_rollover = db.Column(db.Boolean, nullable=False, default=False)
+    flag_reason = db.Column(db.String(250), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="meter_scans")
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    reading = db.relationship("MeterReading", backref="scans")
+
+    def __repr__(self) -> str:
+        return f"<MeterScan #{self.id} user={self.user_id} status={self.status} ocr={self.ocr_status}>"

@@ -31,3 +31,10 @@ class Config:
     HIGH_USAGE_THRESHOLD_UNITS = 300.0
     VERY_HIGH_USAGE_THRESHOLD_UNITS = 450.0
     SPIKE_PERCENT_THRESHOLD = 25.0  # Alert if usage jumps >25% vs previous month
+
+    # AI Meter Photo Scanner upload security settings
+    METER_UPLOAD_FOLDER = os.path.join(BASE_DIR, "instance", "meter_uploads")
+    ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png"}
+    MAX_CONTENT_LENGTH = 8 * 1024 * 1024  # 8 MB max upload size
+    OCR_LOW_CONFIDENCE_THRESHOLD = 70.0
+    BLUR_VARIANCE_THRESHOLD = 60.0

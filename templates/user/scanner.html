@@ -1,0 +1,317 @@
+{% extends "app_layout.html" %}
+{% block title %}Meter Photo Scanner – {{ app_name }}{% endblock %}
+{% block page_title %}AI Smart Electricity Meter Photo Scanner{% endblock %}
+{% block page_subtitle %}Upload or capture a meter photo for image enhancement, OCR digit extraction, verification & Indian slab bill calculation{% endblock %}
+
+{% block content %}
+<!-- OCR Engine Status Notice -->
+{% if not caps.can_run_ocr %}
+<div class="alert border-0 shadow-sm mb-4 small d-flex align-items-start gap-2" style="background:#fffbeb; color:#92400e;">
+    <i class="bi bi-info-circle-fill fs-5 mt-1"></i>
+    <div>
+        <strong>OCR Engine Notice:</strong> Real image preprocessing is active (<code>{{ 'OpenCV' if caps.has_cv2 else 'Pillow + NumPy' }}</code>),
+        but no local OCR binary (<code>Tesseract-OCR</code> / <code>pytesseract</code> or <code>EasyOCR</code>) is installed on this server yet.
+        <strong>We never fabricate OCR readings.</strong> Uploaded photos are securely saved and enhanced so you can enter the reading manually and verify before calculating your bill.
+    </div>
+</div>
+{% else %}
+<div class="alert border-0 shadow-sm mb-4 small d-flex align-items-center gap-2" style="background:#ecfdf5; color:#065f46;">
+    <i class="bi bi-check-circle-fill fs-5"></i>
+    <div>
+        <strong>AI OCR Ready:</strong> Running <code>{{ 'OpenCV' if caps.has_cv2 else 'Pillow' }}</code> preprocessing +
+        <code>{{ 'Tesseract OCR' if caps.tesseract_binary else 'EasyOCR' }}</code> real digit extraction.
+    </div>
+</div>
+{% endif %}
+
+<div class="row g-4 mb-4">
+    <!-- Upload / Camera Capture Card -->
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-1"><i class="bi bi-camera-fill text-primary me-2"></i>Upload or Capture Meter Photo</h5>
+            <p class="small text-muted mb-3">Supports <strong>JPG, JPEG, PNG</strong> up to <strong>8 MB</strong>. Works with mobile rear cameras.</p>
+
+            <form method="POST" action="{{ url_for('scanner.upload_and_scan') }}" enctype="multipart/form-data" id="scanUploadForm">
+                <!-- Preview Box -->
+                <div class="rounded-3 border d-flex flex-column align-items-center justify-content-center p-3 mb-3 text-center"
+                     id="uploadPreviewBox" style="min-height: 210px; background: #f8fafc; border-style: dashed !important;">
+                    <img id="livePhotoPreview" src="" alt="Preview" class="img-fluid rounded-2 d-none" style="max-height: 220px;">
+                    <div id="uploadPlaceholder">
+                        <i class="bi bi-image fs-1 text-primary opacity-50 d-block mb-2"></i>
+                        <div class="small fw-semibold">No meter photo selected</div>
+                        <div class="small text-muted">Choose a clear, well-lit photo of the LCD display</div>
+                    </div>
+                </div>
+
+                <!-- File & Camera Buttons -->
+                <div class="d-flex gap-2 mb-3">
+                    <label class="btn btn-outline-brand btn-sm flex-fill mb-0" for="meterPhotoInput">
+                        <i class="bi bi-upload me-1"></i>Upload Photo
+                    </label>
+                    <label class="btn btn-eco btn-sm flex-fill mb-0" for="meterCameraInput">
+                        <i class="bi bi-camera me-1"></i>Use Camera
+                    </label>
+                    <input type="file" class="d-none" id="meterPhotoInput" name="meter_photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+                    <input type="file" class="d-none" id="meterCameraInput" accept="image/*" capture="environment">
+                </div>
+
+                <!-- Progress Indicator -->
+                <div id="scanProgress" class="d-none mb-3">
+                    <div class="d-flex align-items-center gap-2 small text-primary fw-semibold mb-1">
+                        <span class="spinner-border spinner-border-sm"></span>
+                        <span>Preprocessing image & running OCR scan...</span>
+                    </div>
+                    <div class="progress" style="height: 6px;">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated bg-success" style="width: 100%;"></div>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-brand w-100 py-2" id="scanSubmitBtn" disabled>
+                    <i class="bi bi-upc-scan me-2"></i>Scan Meter Photo
+                </button>
+            </form>
+
+            <div class="mt-3 pt-3 border-top small text-muted">
+                <i class="bi bi-shield-lock text-success me-1"></i>
+                Photos are stored privately in a protected server folder — only you and administrators can view them.
+            </div>
+        </div>
+    </div>
+
+    <!-- Verification & Bill Confirmation Card -->
+    <div class="col-lg-7">
+        {% if active_scan %}
+        <div class="panel-card p-4 h-100">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold mb-0"><i class="bi bi-check2-square text-success me-2"></i>Verify & Confirm Reading</h5>
+                    <small class="text-muted">Scan #{{ active_scan.id }} &bull; {{ active_scan.original_filename }}</small>
+                </div>
+                <span class="badge {% if active_scan.ocr_status == 'success' %}badge-soft-green{% elif active_scan.ocr_status == 'low_confidence' %}badge-soft-amber{% else %}badge-soft-red{% endif %} rounded-pill px-3 py-1">
+                    OCR: {{ active_scan.ocr_status|replace('_', ' ')|title }}
+                </span>
+            </div>
+
+            <!-- Original vs Preprocessed Preview -->
+            <div class="row g-2 mb-3">
+                <div class="col-6">
+                    <div class="border rounded-3 p-2 bg-light text-center">
+                        <div class="small text-muted fw-semibold mb-1">Original Photo</div>
+                        <img src="{{ url_for('scanner.serve_scan_image', scan_id=active_scan.id, type='original') }}"
+                             alt="Original meter photo" class="img-fluid rounded-2" style="max-height: 150px;">
+                    </div>
+                </div>
+                <div class="col-6">
+                    <div class="border rounded-3 p-2 bg-light text-center">
+                        <div class="small text-muted fw-semibold mb-1">Enhanced OCR View</div>
+                        <img src="{{ url_for('scanner.serve_scan_image', scan_id=active_scan.id, type='processed') }}"
+                             alt="Preprocessed meter photo" class="img-fluid rounded-2" style="max-height: 150px;">
+                    </div>
+                </div>
+            </div>
+
+            <!-- OCR Metrics Strip -->
+            <div class="d-flex flex-wrap gap-3 small mb-3 p-2 px-3 rounded-3 bg-light">
+                <span><strong>Detected:</strong> {{ "%.2f"|format(active_scan.extracted_reading) if active_scan.extracted_reading is not none else "Not detected" }}</span>
+                <span><strong>Confidence:</strong> {{ "%.1f%%"|format(active_scan.ocr_confidence) if active_scan.ocr_confidence is not none else "N/A" }}</span>
+                <span><strong>Sharpness:</strong> {{ "%.1f"|format(active_scan.sharpness_score) if active_scan.sharpness_score is not none else "N/A" }}
+                    {% if active_scan.is_blurry %}<span class="badge badge-soft-amber ms-1">Blurry</span>{% endif %}
+                </span>
+            </div>
+
+            {% if active_scan.ocr_error %}
+            <div class="alert alert-warning py-2 small mb-3">
+                <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ active_scan.ocr_error }}
+            </div>
+            {% endif %}
+
+            {% if active_scan.status in ('confirmed', 'corrected') and active_scan.reading_id %}
+                <div class="alert alert-success small mb-0">
+                    <i class="bi bi-check-circle-fill me-1"></i>
+                    This reading has already been confirmed and saved as <strong>{{ "%.2f"|format(active_scan.confirmed_reading) }} kWh</strong>.
+                    <a href="{{ url_for('user.readings') }}" class="alert-link ms-1">View Meter Readings</a>
+                </div>
+            {% else %}
+            <form method="POST" action="{{ url_for('scanner.confirm_scan', scan_id=active_scan.id) }}">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold" for="previous_reading">Previous Confirmed Reading (kWh) *</label>
+                        <input type="number" step="0.01" min="0" class="form-control" id="previous_reading" name="previous_reading"
+                               value="{{ '%.2f'|format(suggested_prev) }}" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold" for="current_reading">Confirmed New Reading (kWh) *</label>
+                        <input type="number" step="0.01" min="0" class="form-control border-success fw-bold" id="current_reading" name="confirmed_reading"
+                               value="{{ '%.2f'|format(active_scan.extracted_reading) if active_scan.extracted_reading is not none else '' }}"
+                               placeholder="Enter exact meter reading" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Billing Month *</label>
+                        <select name="billing_month" class="form-select" required>
+                            {% for num, name in months %}
+                                <option value="{{ num }}" {% if default_month == num %}selected{% endif %}>{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Billing Year *</label>
+                        <input type="number" name="billing_year" class="form-control" min="2000" max="2100" value="{{ default_year }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Reading Date *</label>
+                        <input type="date" name="reading_date" class="form-control" value="{{ default_date }}" max="{{ default_date }}" required>
+                    </div>
+                    <div class="col-12">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="isRollover" name="is_rollover">
+                            <label class="form-check-label small" for="isRollover">
+                                Authorized Meter Reset / Rollover (allows new reading &lt; previous; flagged for admin review)
+                            </label>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <input type="text" name="notes" class="form-control form-control-sm" placeholder="Optional note (e.g. corrected digit glare)">
+                    </div>
+                </div>
+
+                <!-- Live Bill Preview (reuses main.js!) -->
+                <div class="live-preview-box mt-3 py-2 px-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center small">
+                        <div>Units: <strong class="text-primary" id="previewUnits">0.00 kWh</strong></div>
+                        <div>Est. Indian Tariff Bill: <strong class="fs-6 text-success" id="previewTotal">₹0.00</strong></div>
+                    </div>
+                    <div id="previewStatus" class="small text-muted mt-1">Verify digits above to calculate live bill preview.</div>
+                </div>
+
+                <div class="d-flex gap-2 mt-3">
+                    <button type="submit" class="btn btn-eco flex-fill py-2">
+                        <i class="bi bi-check-circle me-1"></i>Confirm Reading & Calculate Bill
+                    </button>
+                    <a href="{{ url_for('scanner.scanner') }}" class="btn btn-light border py-2">Upload Another</a>
+                </div>
+            </form>
+            {% endif %}
+        </div>
+        {% else %}
+        <div class="panel-card p-5 h-100 d-flex flex-column align-items-center justify-content-center text-center text-muted">
+            <i class="bi bi-upc-scan display-4 text-primary opacity-50 mb-3"></i>
+            <h5 class="fw-bold text-dark">Upload a Meter Photo to Begin</h5>
+            <p class="small mb-0" style="max-width: 420px;">
+                After scanning, your original photo, enhanced high-contrast preview, extracted digits, confidence score,
+                and live Indian tariff bill preview will appear here for manual verification.
+                <strong>No reading is ever saved without your confirmation.</strong>
+            </p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- User's Scan History -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+        <div>
+            <h6 class="fw-bold mb-0">My Scanned Meter Photos</h6>
+            <small class="text-muted">Review your uploaded photos, OCR confidence, and confirmed readings</small>
+        </div>
+        <span class="badge badge-soft-blue rounded-pill px-3">{{ scans|length }} Scans</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Photo</th>
+                    <th>Date</th>
+                    <th class="text-end">OCR Reading</th>
+                    <th class="text-end">Confirmed</th>
+                    <th>OCR Status</th>
+                    <th>Review Status</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in scans %}
+                <tr>
+                    <td>
+                        <a href="{{ url_for('scanner.scanner', scan_id=s.id) }}">
+                            <img src="{{ url_for('scanner.serve_scan_image', scan_id=s.id, type='original') }}"
+                                 alt="Meter thumbnail" class="rounded border" style="width:58px; height:42px; object-fit:cover;">
+                        </a>
+                    </td>
+                    <td class="small">{{ s.created_at.strftime('%d %b %Y, %I:%M %p') }}</td>
+                    <td class="text-end">{{ "%.2f"|format(s.extracted_reading) if s.extracted_reading is not none else "—" }}</td>
+                    <td class="text-end fw-bold text-primary">{{ "%.2f"|format(s.confirmed_reading) if s.confirmed_reading is not none else "Pending" }}</td>
+                    <td>
+                        <span class="badge {% if s.ocr_status == 'success' %}badge-soft-green{% elif s.ocr_status == 'low_confidence' %}badge-soft-amber{% else %}badge-soft-red{% endif %} rounded-pill px-2">
+                            {{ s.ocr_status|replace('_', ' ')|title }}
+                        </span>
+                    </td>
+                    <td>
+                        <span class="badge {% if s.status in ('confirmed', 'corrected') %}badge-soft-green{% elif s.status in ('flagged', 'pending_verification') %}badge-soft-amber{% else %}badge-soft-red{% endif %} rounded-pill px-2">
+                            {{ s.status|replace('_', ' ')|title }}
+                        </span>
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <a href="{{ url_for('scanner.scanner', scan_id=s.id) }}" class="btn btn-sm btn-outline-brand" title="Verify / View">
+                            <i class="bi bi-eye"></i>
+                        </a>
+                        <form method="POST" action="{{ url_for('scanner.delete_scan', scan_id=s.id) }}" class="d-inline"
+                              data-confirm="Delete this scanned meter photo record?">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete"><i class="bi bi-trash"></i></button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted py-4">No meter photos uploaded yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const fileInput = document.getElementById("meterPhotoInput");
+    const camInput = document.getElementById("meterCameraInput");
+    const preview = document.getElementById("livePhotoPreview");
+    const placeholder = document.getElementById("uploadPlaceholder");
+    const submitBtn = document.getElementById("scanSubmitBtn");
+    const form = document.getElementById("scanUploadForm");
+    const progress = document.getElementById("scanProgress");
+
+    function showSelected(inputEl) {
+        if (!inputEl.files || !inputEl.files[0]) return;
+        const file = inputEl.files[0];
+        if (file.size > 8 * 1024 * 1024) {
+            alert("Selected image exceeds the 8 MB limit.");
+            inputEl.value = "";
+            return;
+        }
+        // Transfer camera file into the main form input if needed
+        if (inputEl === camInput) {
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            fileInput.files = dt.files;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            preview.src = e.target.result;
+            preview.classList.remove("d-none");
+            placeholder.classList.add("d-none");
+            submitBtn.disabled = false;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    if (fileInput) fileInput.addEventListener("change", () => showSelected(fileInput));
+    if (camInput) camInput.addEventListener("change", () => showSelected(camInput));
+    if (form) {
+        form.addEventListener("submit", () => {
+            progress.classList.remove("d-none");
+            submitBtn.disabled = true;
+        });
+    }
+});
+</script>
+{% endblock %}

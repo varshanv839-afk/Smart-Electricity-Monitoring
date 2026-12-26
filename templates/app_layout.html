@@ -49,6 +49,9 @@
                     <a href="{{ url_for('admin.datasets') }}" class="sidebar-link {% if request.endpoint == 'admin.datasets' %}active{% endif %}">
                         <i class="bi bi-database-up"></i><span>Datasets & CSV Import</span>
                     </a>
+                    <a href="{{ url_for('scanner.admin_scans') }}" class="sidebar-link {% if request.endpoint == 'scanner.admin_scans' %}active{% endif %}">
+                        <i class="bi bi-camera"></i><span>Meter Photo Scans</span>
+                    </a>
                     <a href="{{ url_for('admin.notifications') }}" class="sidebar-link {% if request.endpoint == 'admin.notifications' %}active{% endif %}">
                         <i class="bi bi-megaphone"></i><span>Notifications</span>
                     </a>
@@ -56,6 +59,9 @@
                     <div class="sidebar-section-label">Monitoring</div>
                     <a href="{{ url_for('user.dashboard') }}" class="sidebar-link {% if request.endpoint == 'user.dashboard' %}active{% endif %}">
                         <i class="bi bi-grid-1x2"></i><span>Dashboard</span>
+                    </a>
+                    <a href="{{ url_for('scanner.scanner') }}" class="sidebar-link {% if request.endpoint == 'scanner.scanner' %}active{% endif %}">
+                        <i class="bi bi-camera-fill"></i><span>Meter Photo Scanner</span>
                     </a>
                     <a href="{{ url_for('user.readings') }}" class="sidebar-link {% if request.endpoint == 'user.readings' %}active{% endif %}">
                         <i class="bi bi-speedometer"></i><span>Meter Readings</span>

@@ -1,0 +1,171 @@
+{% extends "app_layout.html" %}
+{% block title %}Meter Photo Scans – Admin{% endblock %}
+{% block page_title %}Admin Meter Photo Scan Review{% endblock %}
+{% block page_subtitle %}Review uploaded meter photos, flagged readings, OCR errors, confidence scores & audit log{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="kpi-label">Total Scans</div>
+            <div class="kpi-value">{{ total_scans }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-amber">
+            <div class="kpi-label">Flagged for Review</div>
+            <div class="kpi-value">{{ flagged_count }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-red">
+            <div class="kpi-label">OCR Errors / Manual</div>
+            <div class="kpi-value">{{ ocr_error_count }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label">Avg OCR Confidence</div>
+            <div class="kpi-value">{{ "%.1f%%"|format(avg_conf) if avg_conf is not none else "N/A" }}</div>
+        </div>
+    </div>
+</div>
+
+<!-- Filter -->
+<div class="panel-card p-3 mb-4">
+    <form method="GET" action="{{ url_for('scanner.admin_scans') }}" class="d-flex flex-wrap align-items-center gap-2">
+        <label class="small fw-semibold me-1">Status Filter:</label>
+        <select name="status" class="form-select form-select-sm" style="width:200px;" onchange="this.form.submit()">
+            <option value="">All Scans</option>
+            {% for st in ['pending_verification', 'flagged', 'confirmed', 'corrected', 'rejected'] %}
+                <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ st|replace('_', ' ')|title }}</option>
+            {% endfor %}
+        </select>
+        <a href="{{ url_for('scanner.admin_scans') }}" class="btn btn-light btn-sm border">Reset</a>
+    </form>
+</div>
+
+<!-- Scans Table -->
+<div class="panel-card overflow-hidden mb-4">
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Photo</th>
+                    <th>Consumer</th>
+                    <th class="text-end">OCR</th>
+                    <th class="text-end">Confirmed</th>
+                    <th>Confidence</th>
+                    <th>Status / Flag</th>
+                    <th class="text-end">Review</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in scans %}
+                <tr>
+                    <td>
+                        <img src="{{ url_for('scanner.serve_scan_image', scan_id=s.id, type='original') }}"
+                             alt="Scan" class="rounded border" style="width:62px; height:44px; object-fit:cover;">
+                    </td>
+                    <td>
+                        <div class="fw-semibold small">{{ s.user.full_name }}</div>
+                        <div class="small text-muted">{{ s.created_at.strftime('%d %b %Y') }}</div>
+                    </td>
+                    <td class="text-end">{{ "%.2f"|format(s.extracted_reading) if s.extracted_reading is not none else "—" }}</td>
+                    <td class="text-end fw-bold text-primary">{{ "%.2f"|format(s.confirmed_reading) if s.confirmed_reading is not none else "—" }}</td>
+                    <td class="small">{{ "%.1f%%"|format(s.ocr_confidence) if s.ocr_confidence is not none else s.ocr_status }}</td>
+                    <td>
+                        <span class="badge {% if s.status in ('confirmed', 'corrected') %}badge-soft-green{% elif s.status == 'flagged' %}badge-soft-red{% else %}badge-soft-amber{% endif %} rounded-pill px-2">
+                            {{ s.status|replace('_', ' ')|title }}
+                        </span>
+                        {% if s.flag_reason %}
+                        <div class="small text-muted mt-1" style="max-width:240px;">{{ s.flag_reason }}</div>
+                        {% endif %}
+                    </td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#reviewScan{{ s.id }}">
+                            Review
+                        </button>
+                    </td>
+                </tr>
+
+                <!-- Review Modal -->
+                <div class="modal fade" id="reviewScan{{ s.id }}" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-lg">
+                        <div class="modal-content">
+                            <form method="POST" action="{{ url_for('scanner.admin_review_scan', scan_id=s.id) }}">
+                                <div class="modal-header">
+                                    <h5 class="modal-title fw-bold">Review Meter Scan #{{ s.id }} — {{ s.user.full_name }}</h5>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                </div>
+                                <div class="modal-body">
+                                    <div class="row g-3 mb-3">
+                                        <div class="col-6 text-center">
+                                            <div class="small text-muted mb-1">Original Photo</div>
+                                            <img src="{{ url_for('scanner.serve_scan_image', scan_id=s.id, type='original') }}" class="img-fluid rounded border" style="max-height:220px;">
+                                        </div>
+                                        <div class="col-6 text-center">
+                                            <div class="small text-muted mb-1">Preprocessed OCR View</div>
+                                            <img src="{{ url_for('scanner.serve_scan_image', scan_id=s.id, type='processed') }}" class="img-fluid rounded border" style="max-height:220px;">
+                                        </div>
+                                    </div>
+                                    <div class="row g-3">
+                                        <div class="col-md-4">
+                                            <label class="form-label small fw-semibold">Action</label>
+                                            <select name="action" class="form-select">
+                                                <option value="approve">Approve Reading</option>
+                                                <option value="correct">Correct Verified Reading</option>
+                                                <option value="reject">Reject Scan</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label small fw-semibold">Corrected Reading (if correcting)</label>
+                                            <input type="number" step="0.01" min="0" name="corrected_reading" class="form-control" value="{{ s.confirmed_reading or s.extracted_reading or '' }}">
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label small fw-semibold">Audit Note</label>
+                                            <input type="text" name="admin_note" class="form-control" value="{{ s.admin_note or '' }}" placeholder="Reason for decision">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="modal-footer">
+                                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Close</button>
+                                    <button type="submit" class="btn btn-brand">Save Review & Log Audit</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted py-5">No meter photo scans submitted yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Audit Log -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom">
+        <h6 class="fw-bold mb-0">Admin Review Audit Log</h6>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm table-modern">
+            <thead><tr><th>Time</th><th>Admin</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
+            <tbody>
+                {% for log in audit_logs %}
+                <tr>
+                    <td class="small text-nowrap">{{ log.created_at.strftime('%d %b %Y, %I:%M %p') }}</td>
+                    <td class="small">{{ log.admin_email }}</td>
+                    <td><span class="badge badge-soft-blue rounded-pill">{{ log.action }}</span></td>
+                    <td class="small">{{ log.target }}</td>
+                    <td class="small text-muted">{{ log.details }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="text-center text-muted py-4">No review audit entries yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
