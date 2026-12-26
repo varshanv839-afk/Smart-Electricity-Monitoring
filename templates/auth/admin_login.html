@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Admin Login – {{ app_name }}{% endblock %}
+{% block content %}
+<div class="auth-wrapper">
+    <div class="auth-card row g-0">
+        <div class="col-lg-5 auth-side-panel auth-side-admin d-none d-lg-flex flex-column justify-content-between">
+            <div>
+                <span class="badge bg-warning text-dark fw-semibold px-3 py-2 rounded-pill mb-3">
+                    <i class="bi bi-shield-lock-fill me-1"></i>Restricted Access
+                </span>
+                <h2 class="fw-bold mb-3">Administrator Control Panel</h2>
+                <p class="opacity-75 mb-4">
+                    Manage registered consumers, configure progressive electricity tariff slabs, monitor total grid consumption, and broadcast system notices.
+                </p>
+            </div>
+            <div class="p-3 rounded-3" style="background: rgba(255,255,255,0.12); font-size: 0.84rem;">
+                <div class="fw-semibold mb-1"><i class="bi bi-key me-1"></i>Demo Admin Credentials</div>
+                <div>Email: <strong>admin@smartpower.edu</strong></div>
+                <div>Password: <strong>admin123</strong></div>
+            </div>
+        </div>
+
+        <div class="col-lg-7 p-4 p-md-5 bg-white">
+            <div class="mb-4">
+                <div class="small fw-semibold text-uppercase text-primary mb-1">System Administration</div>
+                <h3 class="fw-bold mb-1">Admin Sign In</h3>
+                <p class="text-muted small mb-0">Separate authentication portal for authorized administrators only.</p>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                        {% set bs_cat = category if category in ('success', 'danger', 'warning', 'info') else 'info' %}
+                        <div class="alert alert-{{ bs_cat }} py-2 small">{{ message }}</div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+
+            <form method="POST" action="{{ url_for('auth.admin_login') }}">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small" for="email">Administrator Email</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light"><i class="bi bi-person-badge text-primary"></i></span>
+                        <input type="email" class="form-control" id="email" name="email" value="{{ email }}" placeholder="admin@smartpower.edu" required autofocus>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label fw-semibold small" for="password">Administrator Password</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light"><i class="bi bi-shield-lock text-primary"></i></span>
+                        <input type="password" class="form-control" id="password" name="password" placeholder="Enter admin password" required>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-brand w-100 py-2 mb-3">
+                    <i class="bi bi-shield-check me-2"></i>Login to Admin Portal
+                </button>
+            </form>
+
+            <div class="d-lg-none p-3 rounded-3 bg-light small mb-3">
+                <strong>Demo Admin:</strong> <code>admin@smartpower.edu</code> / <code>admin123</code>
+            </div>
+
+            <div class="text-center small text-muted">
+                Are you a consumer?
+                <a href="{{ url_for('auth.login') }}" class="fw-semibold text-success text-decoration-none">Go to User Login</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

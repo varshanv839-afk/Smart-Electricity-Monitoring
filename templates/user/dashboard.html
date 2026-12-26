@@ -1,0 +1,259 @@
+{% extends "app_layout.html" %}
+{% block title %}Dashboard – {{ app_name }}{% endblock %}
+{% block page_title %}Welcome, {{ user.full_name.split()[0] }}{% endblock %}
+{% block page_subtitle %}Meter No: {{ user.meter_number }} &bull; Monthly Target: {{ "%.0f"|format(user.monthly_budget_units) }} kWh{% endblock %}
+
+{% block content %}
+<!-- KPI Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Latest Month Units</div>
+                    <div class="kpi-value">{{ "%.1f"|format(latest_reading.units_consumed) if latest_reading else "0.0" }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+                    <div class="small mt-2">
+                        {% if mom_change_pct is not none %}
+                            {% if mom_change_pct > 0 %}
+                                <span class="text-danger fw-semibold"><i class="bi bi-arrow-up-short"></i>+{{ mom_change_pct }}%</span> vs last month
+                            {% elif mom_change_pct < 0 %}
+                                <span class="text-success fw-semibold"><i class="bi bi-arrow-down-short"></i>{{ mom_change_pct }}%</span> vs last month
+                            {% else %}
+                                <span class="text-muted">No change MoM</span>
+                            {% endif %}
+                        {% else %}
+                            <span class="text-muted">{{ latest_reading.short_period_label if latest_reading else "No reading yet" }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="kpi-icon kpi-icon-blue"><i class="bi bi-lightning-charge-fill"></i></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Estimated Latest Bill</div>
+                    <div class="kpi-value">{{ currency }}{{ "%.2f"|format(latest_bill.total_amount) if latest_bill else "0.00" }}</div>
+                    <div class="small mt-2">
+                        {% if latest_bill %}
+                            <span class="badge {% if latest_bill.status == 'Paid' %}badge-soft-green{% else %}badge-soft-amber{% endif %} rounded-pill px-2">
+                                {{ latest_bill.status }}
+                            </span>
+                            <span class="text-muted ms-1">{{ latest_bill.short_period_label }}</span>
+                        {% else %}
+                            <span class="text-muted">Add a reading to calculate</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="kpi-icon kpi-icon-green"><i class="bi bi-currency-rupee"></i></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-amber">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Total Units Tracked</div>
+                    <div class="kpi-value">{{ "%.0f"|format(total_units) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+                    <div class="small text-muted mt-2">Avg: <strong>{{ "%.1f"|format(avg_units) }} kWh</strong> / mo ({{ total_months }} mos)</div>
+                </div>
+                <div class="kpi-icon kpi-icon-amber"><i class="bi bi-speedometer2"></i></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card {% if budget_pct > 100 %}kpi-red{% else %}kpi-green{% endif %}">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Budget Utilization</div>
+                    <div class="kpi-value">{{ "%.0f"|format(budget_pct) }}%</div>
+                    <div class="progress mt-2" style="height: 6px;">
+                        <div class="progress-bar {% if budget_pct > 100 %}bg-danger{% elif budget_pct > 80 %}bg-warning{% else %}bg-success{% endif %}"
+                             style="width: {{ [budget_pct, 100]|min }}%;"></div>
+                    </div>
+                    <div class="small text-muted mt-1">Target: {{ "%.0f"|format(user.monthly_budget_units) }} kWh</div>
+                </div>
+                <div class="kpi-icon {% if budget_pct > 100 %}kpi-icon-red{% else %}kpi-icon-green{% endif %}">
+                    <i class="bi bi-bullseye"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Alerts Banner if any high-usage alert -->
+{% if high_alerts %}
+<div class="panel-card p-3 mb-4 border-start border-4 border-warning" style="background: #fffdf5;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-exclamation-triangle-fill text-warning fs-5"></i>
+            <div>
+                <div class="fw-bold small">{{ high_alerts[0].notification.title }}</div>
+                <div class="small text-muted">{{ high_alerts[0].notification.message }}</div>
+            </div>
+        </div>
+        <a href="{{ url_for('user.alerts') }}" class="btn btn-sm btn-outline-warning text-dark fw-semibold">View All Alerts</a>
+    </div>
+</div>
+{% endif %}
+
+<!-- Charts Row -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-8">
+        <div class="panel-card p-4 h-100">
+            <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                <div>
+                    <h5 class="fw-bold mb-0">Monthly Electricity Consumption</h5>
+                    <small class="text-muted">Units consumed (kWh) vs your monthly target line</small>
+                </div>
+                <a href="{{ url_for('user.analytics') }}" class="btn btn-sm btn-outline-brand">
+                    Full Comparison <i class="bi bi-arrow-right ms-1"></i>
+                </a>
+            </div>
+            <div class="chart-container">
+                <canvas id="dashboardUnitsChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Latest Bill Slab Split</h5>
+            <small class="text-muted d-block mb-3">
+                {% if latest_bill %}{{ latest_bill.period_label }} &bull; {{ latest_bill.units_consumed }} kWh{% else %}No bill generated yet{% endif %}
+            </small>
+            {% if latest_breakdown %}
+                <div class="chart-container" style="height: 220px;">
+                    <canvas id="slabDoughnutChart"></canvas>
+                </div>
+                <div class="mt-3 pt-2 border-top small d-flex justify-content-between">
+                    <span class="text-muted">Fixed + Tax Duty</span>
+                    <span class="fw-semibold">{{ currency }}{{ "%.2f"|format(latest_bill.fixed_charge + latest_bill.tax_amount) }}</span>
+                </div>
+            {% else %}
+                <div class="text-center text-muted py-5">
+                    <i class="bi bi-pie-chart fs-1 opacity-50 d-block mb-2"></i>
+                    Add a meter reading to see slab breakdown.
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Recent Readings + Top Suggestions -->
+<div class="row g-4">
+    <div class="col-lg-7">
+        <div class="panel-card overflow-hidden h-100">
+            <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+                <div>
+                    <h6 class="fw-bold mb-0">Recent Meter Readings</h6>
+                    <small class="text-muted">Latest billing cycles</small>
+                </div>
+                <a href="{{ url_for('user.history') }}" class="small fw-semibold text-primary text-decoration-none">View All</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-modern">
+                    <thead>
+                        <tr>
+                            <th>Period</th>
+                            <th class="text-end">Units</th>
+                            <th class="text-end">Bill</th>
+                            <th>Status</th>
+                            <th class="text-end">Report</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in readings %}
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">{{ r.short_period_label }}</div>
+                                <div class="small text-muted">{{ r.reading_date.strftime('%d %b %Y') }}</div>
+                            </td>
+                            <td class="text-end fw-semibold text-primary">{{ "%.1f"|format(r.units_consumed) }} kWh</td>
+                            <td class="text-end fw-semibold">{{ currency }}{{ "%.2f"|format(r.bill.total_amount) if r.bill else "—" }}</td>
+                            <td>
+                                {% if r.bill %}
+                                    <span class="badge {% if r.bill.status == 'Paid' %}badge-soft-green{% else %}badge-soft-amber{% endif %} rounded-pill px-2">
+                                        {{ r.bill.status }}
+                                    </span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                {% if r.bill %}
+                                    <a href="{{ url_for('user.bill_detail', bill_id=r.bill.id) }}" class="btn btn-sm btn-light border" title="View Invoice">
+                                        <i class="bi bi-file-earmark-text"></i>
+                                    </a>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="5" class="text-center text-muted py-4">
+                                No meter readings recorded yet.
+                                <a href="{{ url_for('user.readings') }}" class="fw-semibold">Add your first reading</a>.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100 d-flex flex-column">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h6 class="fw-bold mb-0">Personalized Saving Tips</h6>
+                    <small class="text-muted">Based on your usage profile</small>
+                </div>
+                <a href="{{ url_for('user.suggestions') }}" class="small fw-semibold text-success text-decoration-none">See All</a>
+            </div>
+            <div class="d-flex flex-column gap-3 flex-grow-1">
+                {% for tip in top_suggestions %}
+                <div class="p-3 rounded-3 border bg-light-subtle">
+                    <div class="d-flex justify-content-between align-items-start mb-1">
+                        <span class="fw-semibold small text-dark"><i class="bi {{ tip.icon }} text-success me-1"></i>{{ tip.title }}</span>
+                        <span class="badge {{ tip.badge_class }} rounded-pill" style="font-size: 0.7rem;">{{ tip.estimated_savings }}</span>
+                    </div>
+                    <p class="small text-muted mb-0">{{ tip.description }}</p>
+                </div>
+                {% endfor %}
+            </div>
+
+            <!-- Quick budget update -->
+            <form method="POST" action="{{ url_for('user.update_budget') }}" class="mt-3 pt-3 border-top">
+                <label class="form-label small fw-semibold mb-1">Adjust Monthly Target (kWh)</label>
+                <div class="input-group input-group-sm">
+                    <input type="number" name="monthly_budget_units" class="form-control" min="10" step="1" value="{{ '%.0f'|format(user.monthly_budget_units) }}">
+                    <button class="btn btn-outline-brand" type="submit">Update</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    fetch("{{ url_for('user.chart_data') }}")
+        .then(r => r.json())
+        .then(data => {
+            if (data.labels.length) {
+                renderUnitsBarChart("dashboardUnitsChart", data.labels, data.units, data.budget);
+            }
+        });
+
+    {% if latest_breakdown %}
+    const slabLabels = {{ latest_breakdown | map(attribute='name') | list | tojson }};
+    const slabAmounts = {{ latest_breakdown | map(attribute='amount') | list | tojson }};
+    renderSlabDoughnutChart("slabDoughnutChart", slabLabels, slabAmounts);
+    {% endif %}
+});
+</script>
+{% endblock %}

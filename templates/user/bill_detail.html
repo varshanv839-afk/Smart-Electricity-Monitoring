@@ -1,0 +1,144 @@
+{% extends "app_layout.html" %}
+{% block title %}Bill {{ bill.bill_number }} – {{ app_name }}{% endblock %}
+{% block page_title %}Monthly Electricity Bill Invoice{% endblock %}
+{% block page_subtitle %}{{ bill.bill_number }} &bull; {{ bill.period_label }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 no-print">
+    <a href="{{ url_for('user.reports') }}" class="btn btn-light border btn-sm">
+        <i class="bi bi-arrow-left me-1"></i>Back to Reports
+    </a>
+    <div class="d-flex gap-2">
+        {% if bill.status != 'Paid' %}
+        <form method="POST" action="{{ url_for('user.mark_bill_paid', bill_id=bill.id) }}">
+            <button type="submit" class="btn btn-eco btn-sm px-3">
+                <i class="bi bi-check2-circle me-1"></i>Mark as Paid (Demo)
+            </button>
+        </form>
+        {% endif %}
+        <button type="button" class="btn btn-brand btn-sm px-3" onclick="window.print()">
+            <i class="bi bi-printer me-1"></i>Print / Save PDF
+        </button>
+    </div>
+</div>
+
+<div class="panel-card p-4 p-md-5 mx-auto" style="max-width: 860px;">
+    <!-- Header -->
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 pb-4 mb-4 border-bottom">
+        <div class="d-flex align-items-center gap-3">
+            <span class="brand-mark" style="width:48px; height:48px; font-size:1.4rem;">
+                <i class="bi bi-lightning-charge-fill"></i>
+            </span>
+            <div>
+                <h4 class="fw-bold text-primary mb-0">SmartPower Monitor</h4>
+                <div class="small text-muted">Smart Electricity Bill Monitoring System &bull; VTU BCS501</div>
+            </div>
+        </div>
+        <div class="text-md-end">
+            <span class="badge {% if bill.status == 'Paid' %}badge-soft-green{% else %}badge-soft-amber{% endif %} rounded-pill px-3 py-2 fs-6">
+                {{ bill.status|upper }}
+            </span>
+            <div class="small text-muted mt-2">Invoice: <strong>{{ bill.bill_number }}</strong></div>
+            <div class="small text-muted">Generated: {{ bill.generated_at.strftime('%d %b %Y') }}</div>
+        </div>
+    </div>
+
+    <!-- Consumer & Meter Details -->
+    <div class="row g-4 mb-4">
+        <div class="col-md-6">
+            <div class="small text-muted fw-bold text-uppercase mb-2">Consumer Details</div>
+            <div class="fw-bold fs-6">{{ user.full_name }}</div>
+            <div class="small text-secondary">{{ user.email }}</div>
+            {% if user.phone %}<div class="small text-secondary">Phone: {{ user.phone }}</div>{% endif %}
+            {% if user.address %}<div class="small text-secondary">{{ user.address }}</div>{% endif %}
+        </div>
+        <div class="col-md-6 text-md-end">
+            <div class="small text-muted fw-bold text-uppercase mb-2">Billing Summary</div>
+            <div class="small">Meter Number: <strong class="text-primary">{{ user.meter_number }}</strong></div>
+            <div class="small">Billing Period: <strong>{{ bill.period_label }}</strong></div>
+            <div class="small">Reading Date: <strong>{{ reading.reading_date.strftime('%d %b %Y') }}</strong></div>
+            <div class="small">Due Date: <strong class="text-danger">{{ bill.due_date.strftime('%d %b %Y') }}</strong></div>
+        </div>
+    </div>
+
+    <!-- Meter Reading Strip -->
+    <div class="row g-3 mb-4">
+        <div class="col-4">
+            <div class="p-3 rounded-3 text-center" style="background:#f8fafc; border:1px solid #e2e8f0;">
+                <div class="small text-muted">Previous Reading</div>
+                <div class="fw-bold fs-5">{{ "%.2f"|format(reading.previous_reading) }}</div>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="p-3 rounded-3 text-center" style="background:#f8fafc; border:1px solid #e2e8f0;">
+                <div class="small text-muted">Current Reading</div>
+                <div class="fw-bold fs-5">{{ "%.2f"|format(reading.current_reading) }}</div>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="p-3 rounded-3 text-center" style="background:#e8f1fa; border:1px solid #bfdbfe;">
+                <div class="small text-primary fw-semibold">Units Consumed</div>
+                <div class="fw-bold fs-5 text-primary">{{ "%.2f"|format(bill.units_consumed) }} kWh</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tariff Slab Breakdown -->
+    <h6 class="fw-bold mb-2">Tariff Slab Calculation Breakdown</h6>
+    <div class="table-responsive mb-4">
+        <table class="table table-modern border">
+            <thead>
+                <tr>
+                    <th>Tariff Slab</th>
+                    <th>Range</th>
+                    <th class="text-end">Units Billed</th>
+                    <th class="text-end">Rate / Unit</th>
+                    <th class="text-end">Amount</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in breakdown %}
+                <tr>
+                    <td class="fw-semibold">{{ s.name }}</td>
+                    <td class="small text-muted">{{ s.range_label }}</td>
+                    <td class="text-end">{{ "%.2f"|format(s.units) }} kWh</td>
+                    <td class="text-end">{{ currency }}{{ "%.2f"|format(s.rate) }}</td>
+                    <td class="text-end fw-semibold">{{ currency }}{{ "%.2f"|format(s.amount) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Totals -->
+    <div class="row justify-content-end">
+        <div class="col-md-6">
+            <div class="d-flex justify-content-between small py-1">
+                <span class="text-muted">Energy Charges</span>
+                <span class="fw-semibold">{{ currency }}{{ "%.2f"|format(bill.energy_charge) }}</span>
+            </div>
+            <div class="d-flex justify-content-between small py-1">
+                <span class="text-muted">Fixed Meter Charge</span>
+                <span class="fw-semibold">{{ currency }}{{ "%.2f"|format(bill.fixed_charge) }}</span>
+            </div>
+            <div class="d-flex justify-content-between small py-1 pb-2 border-bottom">
+                <span class="text-muted">Electricity Duty (5%)</span>
+                <span class="fw-semibold">{{ currency }}{{ "%.2f"|format(bill.tax_amount) }}</span>
+            </div>
+            <div class="d-flex justify-content-between align-items-center pt-3">
+                <span class="fw-bold fs-6">Total Bill Amount</span>
+                <span class="fw-bold fs-4 text-success">{{ currency }}{{ "%.2f"|format(bill.total_amount) }}</span>
+            </div>
+            {% if bill.paid_at %}
+            <div class="small text-success text-end mt-1">
+                <i class="bi bi-check-circle-fill me-1"></i>Paid on {{ bill.paid_at.strftime('%d %b %Y') }}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="mt-5 pt-3 border-top text-center small text-muted">
+        This is a computer-generated electricity consumption statement from the Smart Electricity Bill Monitoring System (Academic Demonstration).
+    </div>
+</div>
+{% endblock %}

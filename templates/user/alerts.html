@@ -1,0 +1,69 @@
+{% extends "app_layout.html" %}
+{% block title %}Alerts & Notices – {{ app_name }}{% endblock %}
+{% block page_title %}Consumption Alerts & Notifications{% endblock %}
+{% block page_subtitle %}Automatic high-usage warnings and administrator announcements{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+        <span class="badge badge-soft-blue rounded-pill px-3 py-2">{{ items|length }} Total</span>
+        <span class="badge {% if unread_count > 0 %}badge-soft-red{% else %}badge-soft-green{% endif %} rounded-pill px-3 py-2 ms-1">
+            {{ unread_count }} Unread
+        </span>
+    </div>
+    {% if unread_count > 0 %}
+    <form method="POST" action="{{ url_for('user.mark_all_alerts_read') }}">
+        <button type="submit" class="btn btn-sm btn-outline-brand">
+            <i class="bi bi-check2-all me-1"></i>Mark All as Read
+        </button>
+    </form>
+    {% endif %}
+</div>
+
+<div class="d-flex flex-column gap-3">
+    {% for entry in items %}
+        {% set n = entry.notification %}
+        {% set is_read = entry.is_read %}
+        <div class="panel-card p-3 p-md-4 {% if not is_read %}notification-unread{% endif %}">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+                <div class="d-flex gap-3">
+                    <div class="kpi-icon {% if n.category == 'alert' %}kpi-icon-red{% elif n.category == 'warning' %}kpi-icon-amber{% elif n.category == 'tip' %}kpi-icon-green{% else %}kpi-icon-blue{% endif %}">
+                        <i class="bi {% if n.category == 'alert' %}bi-exclamation-octagon-fill{% elif n.category == 'warning' %}bi-exclamation-triangle-fill{% elif n.category == 'tip' %}bi-lightbulb-fill{% elif n.category == 'billing' %}bi-receipt{% else %}bi-info-circle-fill{% endif %}"></i>
+                    </div>
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                            <h6 class="fw-bold mb-0">{{ n.title }}</h6>
+                            {% if not is_read %}
+                                <span class="badge bg-primary rounded-pill" style="font-size:0.68rem;">New</span>
+                            {% endif %}
+                            {% if n.is_system %}
+                                <span class="badge badge-soft-amber rounded-pill" style="font-size:0.68rem;">Auto Alert</span>
+                            {% else %}
+                                <span class="badge badge-soft-blue rounded-pill" style="font-size:0.68rem;">Admin Notice</span>
+                            {% endif %}
+                        </div>
+                        <p class="small text-secondary mb-2">{{ n.message }}</p>
+                        <div class="small text-muted">
+                            <i class="bi bi-clock me-1"></i>{{ n.created_at.strftime('%d %b %Y, %I:%M %p') }}
+                        </div>
+                    </div>
+                </div>
+                {% if not is_read %}
+                <form method="POST" action="{{ url_for('user.mark_alert_read', notification_id=n.id) }}">
+                    <button type="submit" class="btn btn-sm btn-light border text-nowrap">
+                        <i class="bi bi-check2 me-1"></i>Mark Read
+                    </button>
+                </form>
+                {% else %}
+                <span class="small text-muted text-nowrap"><i class="bi bi-check2-circle text-success me-1"></i>Read</span>
+                {% endif %}
+            </div>
+        </div>
+    {% else %}
+        <div class="panel-card p-5 text-center text-muted">
+            <i class="bi bi-bell-slash fs-1 opacity-50 d-block mb-2"></i>
+            You have no notifications or alerts right now.
+        </div>
+    {% endfor %}
+</div>
+{% endblock %}

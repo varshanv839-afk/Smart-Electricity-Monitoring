@@ -1,0 +1,79 @@
+{% extends "app_layout.html" %}
+{% block title %}Monthly Comparison – {{ app_name }}{% endblock %}
+{% block page_title %}Monthly Consumption Comparison{% endblock %}
+{% block page_subtitle %}Interactive visual analytics powered by Chart.js{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="kpi-label">Average Monthly Units</div>
+            <div class="kpi-value">{{ "%.1f"|format(avg_units) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label">Average Monthly Bill</div>
+            <div class="kpi-value">{{ currency }}{{ "%.2f"|format(avg_bill) }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-red">
+            <div class="kpi-label">Peak Usage Month</div>
+            <div class="kpi-value">{{ "%.0f"|format(peak_reading.units_consumed) if peak_reading else "0" }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+            <div class="small text-muted">{{ peak_reading.period_label if peak_reading else "—" }}</div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label">Lowest Usage Month</div>
+            <div class="kpi-value">{{ "%.0f"|format(low_reading.units_consumed) if low_reading else "0" }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+            <div class="small text-muted">{{ low_reading.period_label if low_reading else "—" }}</div>
+        </div>
+    </div>
+</div>
+
+<div class="panel-card p-4 mb-4">
+    <h5 class="fw-bold mb-0">Units Consumed vs Bill Amount</h5>
+    <small class="text-muted d-block mb-3">Dual-axis comparison showing how slab rates amplify bill growth during high-usage months</small>
+    <div class="chart-container-lg">
+        <canvas id="dualComparisonChart"></canvas>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Consumption vs Target Budget</h5>
+            <small class="text-muted d-block mb-3">Red bars indicate months exceeding your {{ "%.0f"|format(user.monthly_budget_units) }} kWh target</small>
+            <div class="chart-container">
+                <canvas id="budgetBarChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Monthly Bill Trend ({{ currency }})</h5>
+            <small class="text-muted d-block mb-3">Track cost fluctuations over time</small>
+            <div class="chart-container">
+                <canvas id="billLineChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    fetch("{{ url_for('user.chart_data') }}")
+        .then(r => r.json())
+        .then(data => {
+            if (!data.labels.length) return;
+            renderDualComparisonChart("dualComparisonChart", data.labels, data.units, data.bills);
+            renderUnitsBarChart("budgetBarChart", data.labels, data.units, data.budget);
+            renderBillLineChart("billLineChart", data.labels, data.bills);
+        });
+});
+</script>
+{% endblock %}

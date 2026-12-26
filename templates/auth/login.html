@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}User Login – {{ app_name }}{% endblock %}
+{% block content %}
+<div class="auth-wrapper">
+    <div class="auth-card row g-0">
+        <div class="col-lg-5 auth-side-panel d-none d-lg-flex flex-column justify-content-between">
+            <div>
+                <span class="badge bg-white text-primary fw-semibold px-3 py-2 rounded-pill mb-3">
+                    <i class="bi bi-lightning-charge-fill me-1 text-success"></i>Consumer Portal
+                </span>
+                <h2 class="fw-bold mb-3">Monitor every unit, save every month.</h2>
+                <p class="opacity-75 mb-4">
+                    Access your personal meter readings, automatic tariff bill breakdowns, consumption graphs, and smart energy-saving tips.
+                </p>
+                <div class="d-flex flex-column gap-2 small">
+                    <div><i class="bi bi-check-circle-fill text-warning me-2"></i>Live slab-based bill estimation</div>
+                    <div><i class="bi bi-check-circle-fill text-warning me-2"></i>High-usage alert notifications</div>
+                    <div><i class="bi bi-check-circle-fill text-warning me-2"></i>Downloadable CSV & printable invoices</div>
+                </div>
+            </div>
+            <div class="p-3 rounded-3 mt-4" style="background: rgba(255,255,255,0.12); font-size: 0.84rem;">
+                <div class="fw-semibold mb-1"><i class="bi bi-info-circle me-1"></i>Demo Consumer Account</div>
+                <div>Email: <strong>aarav@demo.com</strong></div>
+                <div>Password: <strong>user123</strong></div>
+            </div>
+        </div>
+
+        <div class="col-lg-7 p-4 p-md-5 bg-white">
+            <div class="mb-4">
+                <h3 class="fw-bold mb-1">Welcome Back</h3>
+                <p class="text-muted small mb-0">Sign in to your Smart Electricity Monitor account</p>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                        {% set bs_cat = category if category in ('success', 'danger', 'warning', 'info') else 'info' %}
+                        <div class="alert alert-{{ bs_cat }} py-2 small">{{ message }}</div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+
+            <form method="POST" action="{{ url_for('auth.login') }}" novalidate>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small" for="email">Email Address</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light"><i class="bi bi-envelope text-primary"></i></span>
+                        <input type="email" class="form-control" id="email" name="email" value="{{ email }}" placeholder="you@example.com" required autofocus>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label fw-semibold small" for="password">Password</label>
+                    <div class="input-group">
+                        <span class="input-group-text bg-light"><i class="bi bi-lock text-primary"></i></span>
+                        <input type="password" class="form-control" id="password" name="password" placeholder="Enter your password" required>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-brand w-100 py-2 mb-3">
+                    <i class="bi bi-box-arrow-in-right me-2"></i>Sign In
+                </button>
+            </form>
+
+            <div class="d-lg-none p-3 rounded-3 bg-light small mb-3">
+                <strong>Demo User:</strong> <code>aarav@demo.com</code> / <code>user123</code>
+            </div>
+
+            <div class="text-center small text-muted">
+                Don't have an account?
+                <a href="{{ url_for('auth.register') }}" class="fw-semibold text-primary text-decoration-none">Register here</a>
+                <span class="mx-2">&bull;</span>
+                <a href="{{ url_for('auth.admin_login') }}" class="fw-semibold text-success text-decoration-none">Admin Login</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,116 @@
+{% extends "app_layout.html" %}
+{% block title %}Consumption Records – Admin{% endblock %}
+{% block page_title %}All User Consumption Records{% endblock %}
+{% block page_subtitle %}Filter, audit, export, and manage payment status for consumer electricity records{% endblock %}
+
+{% block content %}
+<div class="panel-card p-3 p-md-4 mb-4">
+    <form method="GET" action="{{ url_for('admin.records') }}" class="row g-3 align-items-end">
+        <div class="col-md-4">
+            <label class="form-label small fw-semibold">Consumer</label>
+            <select name="user_id" class="form-select">
+                <option value="">All Registered Users</option>
+                {% for u in users %}
+                    <option value="{{ u.id }}" {% if selected_user == u.id %}selected{% endif %}>{{ u.full_name }} ({{ u.meter_number }})</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold">Year</label>
+            <select name="year" class="form-select">
+                <option value="">All Years</option>
+                {% for y in years %}
+                    <option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold">Bill Status</label>
+            <select name="status" class="form-select">
+                <option value="">All</option>
+                <option value="Paid" {% if selected_status == 'Paid' %}selected{% endif %}>Paid</option>
+                <option value="Unpaid" {% if selected_status == 'Unpaid' %}selected{% endif %}>Unpaid</option>
+            </select>
+        </div>
+        <div class="col-md-4 d-flex flex-wrap gap-2 justify-content-md-end">
+            <button type="submit" class="btn btn-brand"><i class="bi bi-funnel me-1"></i>Filter</button>
+            <a href="{{ url_for('admin.records') }}" class="btn btn-light border">Reset</a>
+            <a href="{{ url_for('admin.export_records') }}" class="btn btn-eco"><i class="bi bi-download me-1"></i>CSV</a>
+        </div>
+    </form>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="kpi-card">
+            <div class="kpi-label">Filtered Records</div>
+            <div class="kpi-value">{{ records|length }}</div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label">Total Units</div>
+            <div class="kpi-value">{{ "%.1f"|format(total_units) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-amber">
+            <div class="kpi-label">Total Billed</div>
+            <div class="kpi-value">{{ currency }}{{ "%.2f"|format(total_amount) }}</div>
+        </div>
+    </div>
+</div>
+
+<div class="panel-card overflow-hidden">
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Consumer</th>
+                    <th>Period</th>
+                    <th class="text-end">Prev → Curr</th>
+                    <th class="text-end">Units</th>
+                    <th class="text-end">Bill Amount</th>
+                    <th>Status</th>
+                    <th class="text-end">Toggle Paid</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in records %}
+                <tr>
+                    <td>
+                        <div class="fw-semibold">{{ r.user.full_name }}</div>
+                        <div class="small text-muted"><code>{{ r.user.meter_number }}</code></div>
+                    </td>
+                    <td>
+                        <div>{{ r.short_period_label }}</div>
+                        <div class="small text-muted">{{ r.reading_date.strftime('%d %b %Y') }}</div>
+                    </td>
+                    <td class="text-end small text-muted">{{ "%.0f"|format(r.previous_reading) }} → {{ "%.0f"|format(r.current_reading) }}</td>
+                    <td class="text-end fw-bold text-primary">{{ "%.1f"|format(r.units_consumed) }} kWh</td>
+                    <td class="text-end fw-bold">{{ currency }}{{ "%.2f"|format(r.bill.total_amount) if r.bill else '—' }}</td>
+                    <td>
+                        {% if r.bill %}
+                        <span class="badge {% if r.bill.status == 'Paid' %}badge-soft-green{% else %}badge-soft-amber{% endif %} rounded-pill px-2">
+                            {{ r.bill.status }}
+                        </span>
+                        {% endif %}
+                    </td>
+                    <td class="text-end">
+                        {% if r.bill %}
+                        <form method="POST" action="{{ url_for('admin.toggle_bill_paid', bill_id=r.bill.id) }}">
+                            <button type="submit" class="btn btn-sm {% if r.bill.status == 'Paid' %}btn-outline-secondary{% else %}btn-outline-success{% endif %}">
+                                {{ 'Mark Unpaid' if r.bill.status == 'Paid' else 'Mark Paid' }}
+                            </button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted py-5">No consumption records match the current filters.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

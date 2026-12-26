@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}Smart Electricity Bill Monitoring System | VTU BCS501{% endblock %}
+
+{% block content %}
+<!-- Hero -->
+<section class="hero-section py-5">
+    <div class="container py-lg-4">
+        <div class="row align-items-center g-5">
+            <div class="col-lg-6">
+                <div class="hero-pill mb-3">
+                    <i class="bi bi-patch-check-fill text-warning"></i>
+                    <span>VTU BCS501 Software Engineering Project</span>
+                </div>
+                <h1 class="display-5 fw-bold lh-sm mb-3">
+                    Smart Electricity Bill Monitoring System
+                </h1>
+                <p class="lead opacity-75 mb-4">
+                    Track meter readings, calculate slab-based electricity bills accurately,
+                    visualize monthly consumption trends, receive high-usage alerts, and discover
+                    personalized energy-saving recommendations — all in one clean dashboard.
+                </p>
+                <div class="d-flex flex-wrap gap-3 mb-4">
+                    <a href="{{ url_for('auth.register') }}" class="btn btn-eco btn-lg px-4">
+                        <i class="bi bi-person-plus me-2"></i>Get Started Free
+                    </a>
+                    <a href="{{ url_for('auth.login') }}" class="btn btn-outline-light btn-lg px-4">
+                        <i class="bi bi-box-arrow-in-right me-2"></i>User Login
+                    </a>
+                </div>
+                <div class="d-flex flex-wrap gap-4 small opacity-75">
+                    <span><i class="bi bi-shield-check me-1 text-warning"></i>Hashed Passwords & Sessions</span>
+                    <span><i class="bi bi-graph-up me-1 text-warning"></i>Interactive Chart.js Analytics</span>
+                    <span><i class="bi bi-layers me-1 text-warning"></i>Configurable Tariff Slabs</span>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="hero-preview-card">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div>
+                            <div class="small text-muted fw-semibold text-uppercase">Live Slab Calculator Preview</div>
+                            <h5 class="fw-bold mb-0 text-primary">Monthly Bill Snapshot</h5>
+                        </div>
+                        <span class="badge badge-soft-green px-3 py-2 rounded-pill">
+                            <i class="bi bi-lightning-charge me-1"></i>Demo Ready
+                        </span>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-6">
+                            <div class="p-3 rounded-3" style="background:#f0f6fc;">
+                                <div class="small text-muted fw-semibold">Sample Usage</div>
+                                <div class="fs-3 fw-bold text-primary">275 kWh</div>
+                                <div class="small text-success"><i class="bi bi-arrow-down-short"></i>Within Target</div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="p-3 rounded-3" style="background:#ecfdf5;">
+                                <div class="small text-muted fw-semibold">Demo Credentials</div>
+                                <div class="small fw-semibold text-dark mt-1">User: <code>aarav@demo.com</code></div>
+                                <div class="small text-muted">Pass: <code>user123</code></div>
+                                <div class="small fw-semibold text-dark mt-1">Admin: <code>admin@smartpower.edu</code></div>
+                                <div class="small text-muted">Pass: <code>admin123</code></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center pt-2 border-top small text-muted">
+                        <span>Powered by Python Flask & SQLite</span>
+                        <a href="{{ url_for('auth.admin_login') }}" class="text-decoration-none fw-semibold text-primary">
+                            Admin Portal <i class="bi bi-arrow-right"></i>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Features -->
+<section class="py-5" id="features">
+    <div class="container py-lg-3">
+        <div class="text-center mb-5">
+            <span class="badge badge-soft-blue px-3 py-2 rounded-pill mb-2">Core Capabilities</span>
+            <h2 class="fw-bold">Everything You Need to Monitor Power Usage</h2>
+            <p class="text-muted mx-auto" style="max-width: 620px;">
+                Built for both residential consumers and utility administrators with complete role separation.
+            </p>
+        </div>
+        <div class="row g-4">
+            {% set features = [
+                ('bi-speedometer', 'Smart Meter Readings', 'Log previous and current meter readings with automatic unit calculation, validation, and duplicate-period protection.'),
+                ('bi-layers', 'Dynamic Tariff Slabs', 'Bills are automatically computed from admin-configured progressive tariff slabs with full slab-wise cost breakdown.'),
+                ('bi-bar-chart-line', 'Visual Analytics', 'Interactive Chart.js bar, line, and comparison graphs make monthly consumption trends effortless to understand.'),
+                ('bi-bell', 'High Usage Alerts', 'Automatic alerts notify consumers whenever monthly consumption exceeds target budgets or spikes sharply.'),
+                ('bi-lightbulb', 'Saving Recommendations', 'Personalized energy-saving tips tailored to each user’s real usage history, peak month, and tariff slab.'),
+                ('bi-file-earmark-text', 'Printable Bill Reports', 'Generate structured monthly electricity bills with invoice numbers, tax duty, slab breakdown, and CSV export.')
+            ] %}
+            {% for icon, title, desc in features %}
+            <div class="col-md-6 col-lg-4">
+                <div class="panel-card panel-card-hover p-4 h-100">
+                    <div class="feature-icon-box mb-3"><i class="bi {{ icon }}"></i></div>
+                    <h5 class="fw-bold mb-2">{{ title }}</h5>
+                    <p class="text-muted small mb-0">{{ desc }}</p>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<!-- Active Tariff Slabs -->
+<section class="py-5 bg-white border-top border-bottom" id="tariffs">
+    <div class="container py-lg-2">
+        <div class="row align-items-center g-4">
+            <div class="col-lg-5">
+                <span class="badge badge-soft-green px-3 py-2 rounded-pill mb-2">Live Rate Structure</span>
+                <h2 class="fw-bold mb-3">Configured Electricity Tariff Slabs</h2>
+                <p class="text-muted">
+                    Administrators can add, edit, deactivate, or delete these slabs anytime from the Admin Control Panel.
+                    All new meter readings automatically use the active tariff configuration.
+                </p>
+                <a href="{{ url_for('auth.register') }}" class="btn btn-brand px-4">Create Consumer Account</a>
+            </div>
+            <div class="col-lg-7">
+                <div class="panel-card overflow-hidden">
+                    <div class="table-responsive">
+                        <table class="table table-modern">
+                            <thead>
+                                <tr>
+                                    <th>Slab</th>
+                                    <th>Unit Range</th>
+                                    <th class="text-end">Rate / Unit</th>
+                                    <th class="text-end">Fixed Charge</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for slab in slabs %}
+                                <tr>
+                                    <td class="fw-semibold text-primary">{{ slab.name }}</td>
+                                    <td><span class="badge badge-soft-blue rounded-pill px-2 py-1">{{ slab.range_label }}</span></td>
+                                    <td class="text-end fw-bold text-success">{{ currency }}{{ "%.2f"|format(slab.rate_per_unit) }}</td>
+                                    <td class="text-end text-muted">{{ currency }}{{ "%.2f"|format(slab.fixed_charge) }}</td>
+                                </tr>
+                                {% else %}
+                                <tr>
+                                    <td colspan="4" class="text-center text-muted py-4">No active tariff slabs configured.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<footer class="py-4 text-center small text-muted">
+    <div class="container">
+        <strong>Smart Electricity Bill Monitoring System</strong> &bull; VTU BCS501 Software Engineering Project &bull; Built with Flask, SQLite, Bootstrap & Chart.js
+    </div>
+</footer>
+{% endblock %}

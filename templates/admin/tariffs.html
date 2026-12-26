@@ -1,0 +1,171 @@
+{% extends "app_layout.html" %}
+{% block title %}Tariff Slabs – Admin{% endblock %}
+{% block page_title %}Electricity Tariff Slab Configuration{% endblock %}
+{% block page_subtitle %}Add, edit, or delete progressive tariff slabs used across bill calculations{% endblock %}
+
+{% block content %}
+<div class="row g-4 mb-4">
+    <!-- Add Slab Form -->
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-1"><i class="bi bi-plus-circle text-primary me-2"></i>Add New Tariff Slab</h5>
+            <p class="small text-muted mb-3">Overlapping unit ranges for active slabs are automatically rejected.</p>
+            <form method="POST" action="{{ url_for('admin.tariffs') }}">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Slab Name *</label>
+                    <input type="text" name="name" class="form-control" placeholder="e.g. Slab 5 – Commercial Peak" required>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Min Units *</label>
+                        <input type="number" step="0.01" min="0" name="min_units" class="form-control" placeholder="0" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Max Units (Blank = ∞)</label>
+                        <input type="number" step="0.01" min="0" name="max_units" class="form-control" placeholder="e.g. 100">
+                    </div>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Rate / Unit ({{ currency }}) *</label>
+                        <input type="number" step="0.01" min="0" name="rate_per_unit" class="form-control" placeholder="e.g. 4.50" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Fixed Charge ({{ currency }})</label>
+                        <input type="number" step="0.01" min="0" name="fixed_charge" class="form-control" value="0">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Description</label>
+                    <input type="text" name="description" class="form-control" placeholder="Short note about this slab">
+                </div>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="newSlabActive" name="is_active" checked>
+                    <label class="form-check-label small fw-semibold" for="newSlabActive">Active Slab</label>
+                </div>
+                <button type="submit" class="btn btn-brand w-100">
+                    <i class="bi bi-plus-lg me-1"></i>Add Tariff Slab
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Tariff Simulator -->
+    <div class="col-lg-7">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-1"><i class="bi bi-calculator text-success me-2"></i>Interactive Bill Simulator</h5>
+            <p class="small text-muted mb-3">Test your active tariff slabs instantly before publishing changes.</p>
+            <div class="input-group" style="max-width: 340px;">
+                <input type="number" id="simulatorUnits" class="form-control" value="275" min="0" step="1" placeholder="Enter units (kWh)">
+                <button type="button" id="runSimulatorBtn" class="btn btn-eco">Simulate Bill</button>
+            </div>
+            <div id="simulatorResult"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Slabs Table -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+        <h6 class="fw-bold mb-0">Configured Tariff Slabs</h6>
+        <span class="badge badge-soft-blue rounded-pill px-3">{{ slabs|length }} Slabs</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Slab Name</th>
+                    <th>Unit Range</th>
+                    <th class="text-end">Rate / Unit</th>
+                    <th class="text-end">Fixed Charge</th>
+                    <th>Status</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for slab in slabs %}
+                <tr>
+                    <td>
+                        <div class="fw-semibold text-primary">{{ slab.name }}</div>
+                        {% if slab.description %}<div class="small text-muted">{{ slab.description }}</div>{% endif %}
+                    </td>
+                    <td><span class="badge badge-soft-blue rounded-pill px-2">{{ slab.range_label }}</span></td>
+                    <td class="text-end fw-bold text-success">{{ currency }}{{ "%.2f"|format(slab.rate_per_unit) }}</td>
+                    <td class="text-end">{{ currency }}{{ "%.2f"|format(slab.fixed_charge) }}</td>
+                    <td>
+                        <span class="badge {% if slab.is_active %}badge-soft-green{% else %}badge-soft-red{% endif %} rounded-pill px-2">
+                            {{ 'Active' if slab.is_active else 'Inactive' }}
+                        </span>
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editSlab{{ slab.id }}" title="Edit">
+                            <i class="bi bi-pencil"></i>
+                        </button>
+                        <form method="POST" action="{{ url_for('admin.delete_tariff', slab_id=slab.id) }}" class="d-inline"
+                              data-confirm="Delete tariff slab '{{ slab.name }}'?">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+
+                <!-- Edit Modal -->
+                <div class="modal fade" id="editSlab{{ slab.id }}" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog">
+                        <div class="modal-content">
+                            <form method="POST" action="{{ url_for('admin.edit_tariff', slab_id=slab.id) }}">
+                                <div class="modal-header">
+                                    <h5 class="modal-title fw-bold">Edit Tariff Slab</h5>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                </div>
+                                <div class="modal-body">
+                                    <div class="mb-3">
+                                        <label class="form-label small fw-semibold">Slab Name</label>
+                                        <input type="text" name="name" class="form-control" value="{{ slab.name }}" required>
+                                    </div>
+                                    <div class="row g-2 mb-3">
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold">Min Units</label>
+                                            <input type="number" step="0.01" min="0" name="min_units" class="form-control" value="{{ slab.min_units }}" required>
+                                        </div>
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold">Max Units (Blank = ∞)</label>
+                                            <input type="number" step="0.01" min="0" name="max_units" class="form-control" value="{{ '' if slab.max_units is none else slab.max_units }}">
+                                        </div>
+                                    </div>
+                                    <div class="row g-2 mb-3">
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold">Rate / Unit ({{ currency }})</label>
+                                            <input type="number" step="0.01" min="0" name="rate_per_unit" class="form-control" value="{{ slab.rate_per_unit }}" required>
+                                        </div>
+                                        <div class="col-6">
+                                            <label class="form-label small fw-semibold">Fixed Charge ({{ currency }})</label>
+                                            <input type="number" step="0.01" min="0" name="fixed_charge" class="form-control" value="{{ slab.fixed_charge }}">
+                                        </div>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label small fw-semibold">Description</label>
+                                        <input type="text" name="description" class="form-control" value="{{ slab.description or '' }}">
+                                    </div>
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input" type="checkbox" id="active{{ slab.id }}" name="is_active" {% if slab.is_active %}checked{% endif %}>
+                                        <label class="form-check-label small fw-semibold" for="active{{ slab.id }}">Active Slab</label>
+                                    </div>
+                                </div>
+                                <div class="modal-footer">
+                                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                                    <button type="submit" class="btn btn-brand">Save Changes</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <tr><td colspan="6" class="text-center text-muted py-4">No tariff slabs configured.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

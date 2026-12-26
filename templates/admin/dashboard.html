@@ -1,0 +1,156 @@
+{% extends "app_layout.html" %}
+{% block title %}Admin Dashboard – {{ app_name }}{% endblock %}
+{% block page_title %}Administrator Dashboard{% endblock %}
+{% block page_subtitle %}System-wide electricity monitoring, user overview, and billing analytics{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Registered Users</div>
+                    <div class="kpi-value">{{ total_users }}</div>
+                    <div class="small text-success mt-2">{{ active_users }} active accounts</div>
+                </div>
+                <div class="kpi-icon kpi-icon-blue"><i class="bi bi-people-fill"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Total Energy Tracked</div>
+                    <div class="kpi-value">{{ "%.0f"|format(total_units) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+                    <div class="small text-muted mt-2">{{ total_readings }} meter readings</div>
+                </div>
+                <div class="kpi-icon kpi-icon-green"><i class="bi bi-lightning-charge-fill"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-amber">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Total Billed Amount</div>
+                    <div class="kpi-value">{{ currency }}{{ "%.0f"|format(total_revenue) }}</div>
+                    <div class="small text-danger mt-2">Pending: {{ currency }}{{ "%.2f"|format(unpaid_revenue) }}</div>
+                </div>
+                <div class="kpi-icon kpi-icon-amber"><i class="bi bi-cash-stack"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Active Tariff Slabs</div>
+                    <div class="kpi-value">{{ active_slabs }}</div>
+                    <div class="small text-muted mt-2">{{ active_notifications }} active notices</div>
+                </div>
+                <div class="kpi-icon kpi-icon-blue"><i class="bi bi-layers-fill"></i></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Chart + Top Consumers -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-8">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">System-Wide Consumption & Billing Trend</h5>
+            <small class="text-muted d-block mb-3">Aggregate monthly kWh consumed and total revenue generated</small>
+            <div class="chart-container">
+                <canvas id="adminTrendChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="panel-card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0">Top Consumers</h6>
+                <a href="{{ url_for('admin.users') }}" class="small fw-semibold text-primary text-decoration-none">Manage</a>
+            </div>
+            <div class="d-flex flex-column gap-3">
+                {% for u, units, billed in top_consumers %}
+                <div class="d-flex align-items-center justify-content-between p-2 rounded-3 bg-light">
+                    <div class="d-flex align-items-center gap-2 overflow-hidden">
+                        <div class="avatar-circle">{{ u.full_name[0]|upper }}</div>
+                        <div class="overflow-hidden">
+                            <div class="fw-semibold small text-truncate">{{ u.full_name }}</div>
+                            <div class="text-muted" style="font-size:0.74rem;">{{ u.meter_number }}</div>
+                        </div>
+                    </div>
+                    <div class="text-end">
+                        <div class="fw-bold small text-primary">{{ "%.0f"|format(units) }} kWh</div>
+                        <div class="text-success" style="font-size:0.74rem;">{{ currency }}{{ "%.0f"|format(billed) }}</div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-muted small text-center py-4">No registered consumers yet.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Recent Records -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+        <div>
+            <h6 class="fw-bold mb-0">Recent Electricity Readings</h6>
+            <small class="text-muted">Latest submissions across all consumers</small>
+        </div>
+        <a href="{{ url_for('admin.records') }}" class="btn btn-sm btn-outline-brand">View All Records</a>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Consumer</th>
+                    <th>Meter No.</th>
+                    <th>Period</th>
+                    <th class="text-end">Units</th>
+                    <th class="text-end">Bill</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in recent_readings %}
+                <tr>
+                    <td class="fw-semibold">{{ r.user.full_name }}</td>
+                    <td><code>{{ r.user.meter_number }}</code></td>
+                    <td>{{ r.short_period_label }}</td>
+                    <td class="text-end fw-semibold text-primary">{{ "%.1f"|format(r.units_consumed) }} kWh</td>
+                    <td class="text-end fw-semibold">{{ currency }}{{ "%.2f"|format(r.bill.total_amount) if r.bill else '—' }}</td>
+                    <td>
+                        {% if r.bill %}
+                            <span class="badge {% if r.bill.status == 'Paid' %}badge-soft-green{% else %}badge-soft-amber{% endif %} rounded-pill px-2">
+                                {{ r.bill.status }}
+                            </span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="text-center text-muted py-4">No readings available yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    fetch("{{ url_for('admin.chart_data') }}")
+        .then(r => r.json())
+        .then(data => {
+            if (data.labels.length) {
+                renderDualComparisonChart("adminTrendChart", data.labels, data.units, data.revenue);
+            }
+        });
+});
+</script>
+{% endblock %}

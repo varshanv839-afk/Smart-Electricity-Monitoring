@@ -1,0 +1,46 @@
+{% extends "app_layout.html" %}
+{% block title %}Saving Tips – {{ app_name }}{% endblock %}
+{% block page_title %}Personalized Electricity-Saving Suggestions{% endblock %}
+{% block page_subtitle %}Tailored energy-efficiency advice generated from your actual consumption history{% endblock %}
+
+{% block content %}
+<div class="panel-card p-4 mb-4" style="background: linear-gradient(135deg, #e8f1fa 0%, #e6f9f1 100%);">
+    <div class="row align-items-center g-3">
+        <div class="col-md-8">
+            <h5 class="fw-bold text-primary mb-1"><i class="bi bi-leaf-fill text-success me-2"></i>Your Consumption Snapshot</h5>
+            <p class="mb-0 text-secondary small">
+                Average monthly consumption: <strong>{{ "%.1f"|format(avg_units) }} kWh</strong>
+                {% if latest_reading %}
+                    &bull; Latest reading ({{ latest_reading.short_period_label }}): <strong>{{ "%.1f"|format(latest_reading.units_consumed) }} kWh</strong>
+                {% endif %}
+                &bull; Monthly target: <strong>{{ "%.0f"|format(user.monthly_budget_units) }} kWh</strong>.
+            </p>
+        </div>
+        <div class="col-md-4 text-md-end">
+            <a href="{{ url_for('user.analytics') }}" class="btn btn-brand btn-sm px-3">
+                <i class="bi bi-bar-chart-line me-1"></i>View Usage Trends
+            </a>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    {% for tip in suggestions %}
+    <div class="col-md-6 col-lg-4">
+        <div class="panel-card panel-card-hover p-4 h-100 d-flex flex-column">
+            <div class="d-flex justify-content-between align-items-start mb-3">
+                <div class="feature-icon-box"><i class="bi {{ tip.icon }}"></i></div>
+                <span class="badge {{ tip.badge_class }} rounded-pill px-2 py-1">{{ tip.priority }}</span>
+            </div>
+            <div class="small text-muted fw-semibold text-uppercase mb-1">{{ tip.category }}</div>
+            <h6 class="fw-bold mb-2">{{ tip.title }}</h6>
+            <p class="small text-muted flex-grow-1">{{ tip.description }}</p>
+            <div class="pt-3 mt-2 border-top d-flex justify-content-between align-items-center small">
+                <span class="text-muted">Potential Impact</span>
+                <span class="fw-bold text-success">{{ tip.estimated_savings }}</span>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

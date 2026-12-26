@@ -1,0 +1,83 @@
+{% extends "app_layout.html" %}
+{% block title %}Manage Users – Admin{% endblock %}
+{% block page_title %}Registered Users Management{% endblock %}
+{% block page_subtitle %}Search, activate/deactivate, or remove registered consumer accounts{% endblock %}
+
+{% block content %}
+<div class="panel-card p-3 mb-4">
+    <form method="GET" action="{{ url_for('admin.users') }}" class="d-flex flex-wrap gap-2">
+        <div class="input-group" style="max-width: 420px;">
+            <span class="input-group-text bg-light"><i class="bi bi-search"></i></span>
+            <input type="text" name="q" class="form-control" value="{{ q }}" placeholder="Search by name, email, or meter number...">
+        </div>
+        <button type="submit" class="btn btn-brand">Search</button>
+        {% if q %}
+            <a href="{{ url_for('admin.users') }}" class="btn btn-light border">Clear</a>
+        {% endif %}
+    </form>
+</div>
+
+<div class="panel-card overflow-hidden">
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Consumer</th>
+                    <th>Meter Number</th>
+                    <th>Phone</th>
+                    <th class="text-end">Readings</th>
+                    <th class="text-end">Total Units</th>
+                    <th class="text-end">Total Billed</th>
+                    <th>Status</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in users %}
+                {% set stats = user_stats[u.id] %}
+                <tr>
+                    <td>
+                        <div class="d-flex align-items-center gap-2">
+                            <div class="avatar-circle">{{ u.full_name[0]|upper }}</div>
+                            <div>
+                                <div class="fw-semibold">{{ u.full_name }}</div>
+                                <div class="small text-muted">{{ u.email }}</div>
+                            </div>
+                        </div>
+                    </td>
+                    <td><code>{{ u.meter_number }}</code></td>
+                    <td class="small">{{ u.phone or '—' }}</td>
+                    <td class="text-end">{{ stats.count }}</td>
+                    <td class="text-end fw-semibold text-primary">{{ "%.1f"|format(stats.units) }} kWh</td>
+                    <td class="text-end fw-semibold">{{ currency }}{{ "%.2f"|format(stats.billed) }}</td>
+                    <td>
+                        <span class="badge {% if u.is_active %}badge-soft-green{% else %}badge-soft-red{% endif %} rounded-pill px-2">
+                            {{ 'Active' if u.is_active else 'Inactive' }}
+                        </span>
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <a href="{{ url_for('admin.records', user_id=u.id) }}" class="btn btn-sm btn-light border" title="View Consumption">
+                            <i class="bi bi-bar-chart"></i>
+                        </a>
+                        <form method="POST" action="{{ url_for('admin.toggle_user_status', user_id=u.id) }}" class="d-inline">
+                            <button type="submit" class="btn btn-sm {% if u.is_active %}btn-outline-warning{% else %}btn-outline-success{% endif %}"
+                                    title="{{ 'Deactivate' if u.is_active else 'Activate' }}">
+                                <i class="bi {% if u.is_active %}bi-pause-circle{% else %}bi-play-circle{% endif %}"></i>
+                            </button>
+                        </form>
+                        <form method="POST" action="{{ url_for('admin.delete_user', user_id=u.id) }}" class="d-inline"
+                              data-confirm="Delete user '{{ u.full_name }}' and ALL their readings and bills?">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete User">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" class="text-center text-muted py-5">No matching consumers found.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
