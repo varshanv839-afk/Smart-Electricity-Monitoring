@@ -1,5 +1,8 @@
 from .database import (
     Bill,
+    DatasetClient,
+    DatasetDailyUsage,
+    DatasetMonthlyUsage,
     MeterReading,
     Notification,
     NotificationRead,
@@ -16,4 +19,7 @@ __all__ = [
     "Bill",
     "Notification",
     "NotificationRead",
+    "DatasetClient",
+    "DatasetDailyUsage",
+    "DatasetMonthlyUsage",
 ]

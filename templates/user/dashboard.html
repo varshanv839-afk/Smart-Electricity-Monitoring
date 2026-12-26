@@ -4,13 +4,13 @@
 {% block page_subtitle %}Meter No: {{ user.meter_number }} &bull; Monthly Target: {{ "%.0f"|format(user.monthly_budget_units) }} kWh{% endblock %}
 
 {% block content %}
-<!-- KPI Cards -->
+<!-- Upgraded KPI Summary Cards -->
 <div class="row g-3 mb-4">
     <div class="col-sm-6 col-xl-3">
         <div class="kpi-card">
             <div class="d-flex justify-content-between align-items-start">
                 <div>
-                    <div class="kpi-label mb-1">Latest Month Units</div>
+                    <div class="kpi-label mb-1">Total Consumption</div>
                     <div class="kpi-value">{{ "%.1f"|format(latest_reading.units_consumed) if latest_reading else "0.0" }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
                     <div class="small mt-2">
                         {% if mom_change_pct is not none %}
@@ -22,7 +22,7 @@
                                 <span class="text-muted">No change MoM</span>
                             {% endif %}
                         {% else %}
-                            <span class="text-muted">{{ latest_reading.short_period_label if latest_reading else "No reading yet" }}</span>
+                            <span class="text-muted">{{ "%.0f"|format(total_units) }} kWh lifetime</span>
                         {% endif %}
                     </div>
                 </div>
@@ -35,14 +35,14 @@
         <div class="kpi-card kpi-green">
             <div class="d-flex justify-content-between align-items-start">
                 <div>
-                    <div class="kpi-label mb-1">Estimated Latest Bill</div>
+                    <div class="kpi-label mb-1">Estimated Bill (INR)</div>
                     <div class="kpi-value">{{ currency }}{{ "%.2f"|format(latest_bill.total_amount) if latest_bill else "0.00" }}</div>
                     <div class="small mt-2">
                         {% if latest_bill %}
                             <span class="badge {% if latest_bill.status == 'Paid' %}badge-soft-green{% else %}badge-soft-amber{% endif %} rounded-pill px-2">
                                 {{ latest_bill.status }}
                             </span>
-                            <span class="text-muted ms-1">{{ latest_bill.short_period_label }}</span>
+                            <span class="text-muted ms-1">Indian slabs</span>
                         {% else %}
                             <span class="text-muted">Add a reading to calculate</span>
                         {% endif %}
@@ -57,9 +57,9 @@
         <div class="kpi-card kpi-amber">
             <div class="d-flex justify-content-between align-items-start">
                 <div>
-                    <div class="kpi-label mb-1">Total Units Tracked</div>
-                    <div class="kpi-value">{{ "%.0f"|format(total_units) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
-                    <div class="small text-muted mt-2">Avg: <strong>{{ "%.1f"|format(avg_units) }} kWh</strong> / mo ({{ total_months }} mos)</div>
+                    <div class="kpi-label mb-1">Average Daily Usage</div>
+                    <div class="kpi-value">{{ "%.2f"|format(avg_daily_usage) }} <span class="fs-6 fw-normal text-muted">kWh/d</span></div>
+                    <div class="small text-muted mt-2">Target: <strong>{{ "%.1f"|format(user.monthly_budget_units / 30.0) }} kWh/d</strong></div>
                 </div>
                 <div class="kpi-icon kpi-icon-amber"><i class="bi bi-speedometer2"></i></div>
             </div>
@@ -67,22 +67,40 @@
     </div>
 
     <div class="col-sm-6 col-xl-3">
-        <div class="kpi-card {% if budget_pct > 100 %}kpi-red{% else %}kpi-green{% endif %}">
+        <div class="kpi-card kpi-green">
             <div class="d-flex justify-content-between align-items-start">
                 <div>
-                    <div class="kpi-label mb-1">Budget Utilization</div>
-                    <div class="kpi-value">{{ "%.0f"|format(budget_pct) }}%</div>
-                    <div class="progress mt-2" style="height: 6px;">
-                        <div class="progress-bar {% if budget_pct > 100 %}bg-danger{% elif budget_pct > 80 %}bg-warning{% else %}bg-success{% endif %}"
-                             style="width: {{ [budget_pct, 100]|min }}%;"></div>
+                    <div class="kpi-label mb-1">Monthly Savings</div>
+                    <div class="kpi-value text-success">{{ currency }}{{ "%.0f"|format(monthly_savings_inr) }}</div>
+                    <div class="small text-muted mt-2">
+                        <i class="bi bi-piggy-bank text-success me-1"></i>~{{ "%.1f"|format(monthly_savings_kwh) }} kWh opportunity
                     </div>
-                    <div class="small text-muted mt-1">Target: {{ "%.0f"|format(user.monthly_budget_units) }} kWh</div>
                 </div>
-                <div class="kpi-icon {% if budget_pct > 100 %}kpi-icon-red{% else %}kpi-icon-green{% endif %}">
-                    <i class="bi bi-bullseye"></i>
+                <div class="kpi-icon kpi-icon-green"><i class="bi bi-piggy-bank-fill"></i></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Real UCI Historical Dataset Banner -->
+<div class="panel-card p-3 px-4 mb-4" style="background: linear-gradient(135deg, #e8f1fa 0%, #e6f9f1 100%); border: 1px solid #cbd5e1;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div class="d-flex align-items-center gap-3">
+            <div class="kpi-icon kpi-icon-blue bg-white shadow-sm"><i class="bi bi-database-check"></i></div>
+            <div>
+                <div class="fw-bold text-primary">Real Historical Electricity Dataset Explorer</div>
+                <div class="small text-secondary">
+                    {% if dataset_client_count > 0 %}
+                        <strong>{{ dataset_client_count }} real meter(s)</strong> loaded (UCI ElectricityLoadDiagrams2011–2014 & CSV imports) with 15-min kW→kWh aggregation, YoY comparisons, and 3-month forecasting.
+                    {% else %}
+                        Import the UCI ElectricityLoadDiagrams2011–2014 dataset or upload a CSV to unlock multi-year historical analytics.
+                    {% endif %}
                 </div>
             </div>
         </div>
+        <a href="{{ url_for('user.historical') }}" class="btn btn-brand btn-sm px-3 text-nowrap">
+            <i class="bi bi-graph-up-arrow me-1"></i>Explore Historical Data
+        </a>
     </div>
 </div>
 

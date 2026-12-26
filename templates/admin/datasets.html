@@ -1,0 +1,145 @@
+{% extends "app_layout.html" %}
+{% block title %}Datasets & CSV Import – Admin{% endblock %}
+{% block page_title %}Historical Datasets & CSV Import{% endblock %}
+{% block page_subtitle %}Manage real UCI ElectricityLoadDiagrams2011–2014 meters and import custom historical CSV files{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="kpi-card">
+            <div class="kpi-label">Loaded Real Meters</div>
+            <div class="kpi-value">{{ clients|length }}</div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-green">
+            <div class="kpi-label">Aggregated Meter-Days</div>
+            <div class="kpi-value">{{ "{:,}".format(total_days) }}</div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card kpi-amber">
+            <div class="kpi-label">Total Energy Archived</div>
+            <div class="kpi-value">{{ "{:,.0f}".format(total_kwh) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-1"><i class="bi bi-file-earmark-arrow-up text-primary me-2"></i>Import Historical CSV</h5>
+            <p class="small text-muted mb-3">
+                Upload a CSV containing a date/timestamp column and a consumption column.
+                Auto-detects comma/semicolon delimiters and converts kW to kWh if selected.
+            </p>
+            <form method="POST" action="{{ url_for('admin.import_csv_dataset') }}" enctype="multipart/form-data">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">CSV File *</label>
+                    <input type="file" name="csv_file" class="form-control" accept=".csv,.txt" required>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Meter / Client Code *</label>
+                        <input type="text" name="client_code" class="form-control text-uppercase" placeholder="e.g. IND_BLR_01" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Display Name</label>
+                        <input type="text" name="display_name" class="form-control" placeholder="e.g. Campus Block A">
+                    </div>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Input Unit</label>
+                        <select name="value_unit" class="form-select">
+                            <option value="kwh">Energy (kWh)</option>
+                            <option value="kw">Average Power (kW)</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Interval (minutes)</label>
+                        <input type="number" name="interval_minutes" class="form-control" value="15" min="1" max="1440">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-brand w-100">
+                    <i class="bi bi-cloud-upload me-1"></i>Process & Import Dataset
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="panel-card p-4 h-100" style="background: linear-gradient(135deg, #f8fbff 0%, #f0fdf8 100%);">
+            <h5 class="fw-bold text-primary mb-2"><i class="bi bi-database-check text-success me-2"></i>UCI Dataset CLI Preprocessor</h5>
+            <p class="small text-secondary mb-3">
+                The official <strong>ElectricityLoadDiagrams2011–2014</strong> archive is ~260 MB compressed.
+                To keep the web app fast and lightweight, use the streaming CLI tool to download, validate,
+                convert 15-minute kW readings to kWh (<code>kW × 0.25</code>), and store compact daily & monthly aggregates directly in SQLite:
+            </p>
+            <div class="bg-dark text-light rounded-3 p-3 small font-monospace mb-3">
+                py import_dataset.py --clients MT_001,MT_002,MT_003,MT_008,MT_012
+            </div>
+            <ul class="small text-secondary mb-0 ps-3">
+                <li>Automatically removes European decimal commas (<code>,</code> → <code>.</code>) and semicolon separators.</li>
+                <li>Trims leading inactive zero-consumption periods before a meter went live.</li>
+                <li>Removes the temporary raw ZIP after ingestion to conserve disk space.</li>
+                <li>Calculates Month-over-Month and Year-over-Year percentage changes automatically.</li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<!-- Imported Clients Table -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+        <h6 class="fw-bold mb-0">Imported Real Meters / Datasets</h6>
+        <span class="badge badge-soft-blue rounded-pill px-3">{{ clients|length }} Meters</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Meter</th>
+                    <th>Source</th>
+                    <th>Date Range</th>
+                    <th class="text-end">Days</th>
+                    <th class="text-end">Avg Daily</th>
+                    <th class="text-end">Avg Monthly</th>
+                    <th class="text-end">Total kWh</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for c in clients %}
+                <tr>
+                    <td>
+                        <div class="fw-semibold text-primary">{{ c.display_name }}</div>
+                        <div class="small text-muted"><code>{{ c.client_code }}</code></div>
+                    </td>
+                    <td>
+                        <span class="badge {% if c.source == 'UCI_LD2011_2014' %}badge-soft-blue{% else %}badge-soft-green{% endif %} rounded-pill">
+                            {{ c.source }}
+                        </span>
+                    </td>
+                    <td class="small">{{ c.start_date.strftime('%b %Y') if c.start_date else '—' }} – {{ c.end_date.strftime('%b %Y') if c.end_date else '—' }}</td>
+                    <td class="text-end">{{ c.record_days }}</td>
+                    <td class="text-end">{{ "{:,.1f}".format(c.avg_daily_kwh) }} kWh</td>
+                    <td class="text-end fw-semibold">{{ "{:,.0f}".format(c.avg_monthly_kwh) }} kWh</td>
+                    <td class="text-end fw-bold text-primary">{{ "{:,.0f}".format(c.total_kwh) }}</td>
+                    <td class="text-end">
+                        <form method="POST" action="{{ url_for('admin.delete_dataset_client', client_id=c.id) }}"
+                              data-confirm="Remove dataset meter '{{ c.display_name }}' and all its aggregated records?">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" class="text-center text-muted py-5">No historical dataset meters loaded yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

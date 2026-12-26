@@ -5,6 +5,13 @@ from .billing import (
     get_active_slabs,
     validate_slab_range,
 )
+from .dataset_loader import (
+    DEFAULT_UCI_CLIENTS,
+    download_uci_dataset,
+    import_custom_csv,
+    ingest_uci_zip,
+)
+from .forecasting import compute_historical_insights, forecast_next_months
 from .insights import (
     evaluate_and_create_alerts,
     generate_saving_suggestions,
@@ -24,4 +31,10 @@ __all__ = [
     "generate_saving_suggestions",
     "get_user_notifications",
     "seed_database",
+    "DEFAULT_UCI_CLIENTS",
+    "download_uci_dataset",
+    "ingest_uci_zip",
+    "import_custom_csv",
+    "forecast_next_months",
+    "compute_historical_insights",
 ]

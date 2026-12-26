@@ -12,9 +12,18 @@ from flask import (
     url_for,
 )
 
-from models import Bill, MeterReading, Notification, TariffSlab, User, db
+from models import (
+    Bill,
+    DatasetClient,
+    MeterReading,
+    Notification,
+    TariffSlab,
+    User,
+    db,
+)
 from utils.auth_helpers import admin_required, get_current_user
 from utils.billing import validate_slab_range
+from utils.dataset_loader import import_custom_csv
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -446,3 +455,84 @@ def delete_notification(notification_id: int):
     db.session.commit()
     flash("Notification deleted.", "info")
     return redirect(url_for("admin.notifications"))
+
+
+# ==========================================================================
+# Historical Dataset & CSV Import Manager
+# ==========================================================================
+
+
+@admin_bp.route("/datasets")
+@admin_required
+def datasets():
+    clients = DatasetClient.query.order_by(
+        DatasetClient.source.asc(), DatasetClient.client_code.asc()
+    ).all()
+    total_days = sum(c.record_days for c in clients)
+    total_kwh = round(sum(c.total_kwh for c in clients), 1)
+    return render_template(
+        "admin/datasets.html",
+        clients=clients,
+        total_days=total_days,
+        total_kwh=total_kwh,
+    )
+
+
+@admin_bp.route("/datasets/import-csv", methods=["POST"])
+@admin_required
+def import_csv_dataset():
+    uploaded = request.files.get("csv_file")
+    client_code = request.form.get("client_code", "").strip()
+    display_name = request.form.get("display_name", "").strip()
+    value_unit = request.form.get("value_unit", "kwh").strip().lower()
+    interval_raw = request.form.get("interval_minutes", "15").strip()
+
+    if not uploaded or not uploaded.filename:
+        flash("Please choose a CSV file to upload.", "danger")
+        return redirect(url_for("admin.datasets"))
+    if not uploaded.filename.lower().endswith((".csv", ".txt")):
+        flash("Only .csv or .txt files are supported.", "danger")
+        return redirect(url_for("admin.datasets"))
+    if not client_code:
+        flash("Please enter a unique meter/client code (e.g. IND_HOME_01).", "danger")
+        return redirect(url_for("admin.datasets"))
+
+    try:
+        interval_minutes = max(1, int(interval_raw))
+    except ValueError:
+        interval_minutes = 15
+
+    if value_unit not in ("kwh", "kw"):
+        value_unit = "kwh"
+
+    try:
+        result = import_custom_csv(
+            uploaded.stream,
+            client_code=client_code,
+            display_name=display_name or f"Imported Meter {client_code}",
+            value_unit=value_unit,
+            interval_minutes=interval_minutes,
+        )
+        c = result["client"]
+        flash(
+            f"Imported '{c.display_name}' ({c.client_code}): "
+            f"{result['rows_imported']:,} rows aggregated into {c.record_days} days "
+            f"({c.total_kwh:,.1f} kWh total).",
+            "success",
+        )
+    except Exception as exc:
+        db.session.rollback()
+        flash(f"CSV import failed: {exc}", "danger")
+
+    return redirect(url_for("admin.datasets"))
+
+
+@admin_bp.route("/datasets/<int:client_id>/delete", methods=["POST"])
+@admin_required
+def delete_dataset_client(client_id: int):
+    client = DatasetClient.query.get_or_404(client_id)
+    name = client.display_name
+    db.session.delete(client)
+    db.session.commit()
+    flash(f"Removed dataset client '{name}' and its aggregated records.", "info")
+    return redirect(url_for("admin.datasets"))

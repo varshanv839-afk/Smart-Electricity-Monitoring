@@ -1,0 +1,295 @@
+{% extends "app_layout.html" %}
+{% block title %}Historical Dataset Analytics – {{ app_name }}{% endblock %}
+{% block page_title %}Historical Electricity Dataset Analytics{% endblock %}
+{% block page_subtitle %}Real UCI ElectricityLoadDiagrams2011–2014 records (15-min kW → kWh) with estimated Indian tariff billing{% endblock %}
+
+{% block content %}
+{% if not selected_client %}
+<div class="panel-card p-5 text-center">
+    <i class="bi bi-database-exclamation display-4 text-primary opacity-75 d-block mb-3"></i>
+    <h4 class="fw-bold mb-2">No Historical Dataset Loaded Yet</h4>
+    <p class="text-muted mx-auto mb-4" style="max-width: 560px;">
+        Run <code>py import_dataset.py</code> to download and preprocess real meter records from the
+        UCI ElectricityLoadDiagrams2011–2014 dataset, or ask the administrator to upload a CSV file.
+    </p>
+    <a href="{{ url_for('user.dashboard') }}" class="btn btn-brand">Return to Dashboard</a>
+</div>
+{% else %}
+
+<!-- Source & Estimation Notice -->
+<div class="alert border-0 shadow-sm mb-4 d-flex flex-wrap align-items-center gap-2" style="background: #eef6ff; color: #0f4c81;">
+    <i class="bi bi-info-circle-fill fs-5"></i>
+    <div class="small">
+        <strong>Data Integrity Note:</strong> Consumption figures below are <strong>actual historical measurements</strong>
+        from <strong>{{ selected_client.source }}</strong>
+        {% if selected_client.source == 'UCI_LD2011_2014' %}
+            (15-minute average power in kW converted accurately via <code>kWh = kW × 0.25</code>).
+        {% else %}
+            (CSV import, {{ selected_client.interval_minutes }}-min interval).
+        {% endif %}
+        Monetary amounts in <strong>INR (₹)</strong> are <strong>estimated bills</strong> computed using the administrator-configured
+        <strong>Indian tariff slabs</strong> — never foreign utility tariffs.
+    </div>
+</div>
+
+<!-- Client & Year Selector -->
+<div class="panel-card p-3 p-md-4 mb-4">
+    <form method="GET" action="{{ url_for('user.historical') }}" class="row g-3 align-items-end">
+        <div class="col-md-5">
+            <label class="form-label small fw-semibold"><i class="bi bi-hdd-network me-1 text-primary"></i>Select Real Meter / Client</label>
+            <select name="client" class="form-select" onchange="this.form.submit()">
+                {% for c in clients %}
+                    <option value="{{ c.client_code }}" {% if c.id == selected_client.id %}selected{% endif %}>
+                        {{ c.display_name }} ({{ c.source }} • {{ c.start_date.year }}–{{ c.end_date.year }} • Avg {{ "%.0f"|format(c.avg_monthly_kwh) }} kWh/mo)
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold"><i class="bi bi-calendar3 me-1 text-primary"></i>Filter Year</label>
+            <select name="year" class="form-select" onchange="this.form.submit()">
+                <option value="">All Years ({{ years[0] }}–{{ years[-1] }})</option>
+                {% for y in years %}
+                    <option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-4 d-flex gap-2 justify-content-md-end">
+            <button type="submit" class="btn btn-brand"><i class="bi bi-funnel me-1"></i>Apply</button>
+            <a href="{{ url_for('user.historical', client=selected_client.client_code) }}" class="btn btn-light border">All Years</a>
+        </div>
+    </form>
+</div>
+
+<!-- KPI Summary Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Total Consumption</div>
+                    <div class="kpi-value">{{ "{:,.0f}".format(insights.total_kwh) }} <span class="fs-6 fw-normal text-muted">kWh</span></div>
+                    <div class="small text-muted mt-2">
+                        Avg: <strong>{{ "{:,.1f}".format(insights.avg_monthly_kwh) }}</strong> kWh/mo
+                    </div>
+                </div>
+                <div class="kpi-icon kpi-icon-blue"><i class="bi bi-lightning-charge-fill"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Est. Latest Bill (INR)</div>
+                    <div class="kpi-value">{{ currency }}{{ "{:,.0f}".format(insights.latest_bill_inr) }}</div>
+                    <div class="small mt-2">
+                        {% if insights.latest_mom_pct is not none %}
+                            <span class="fw-semibold {% if insights.latest_mom_pct > 0 %}text-danger{% else %}text-success{% endif %}">
+                                {{ "+%.1f%%"|format(insights.latest_mom_pct) if insights.latest_mom_pct > 0 else "%.1f%%"|format(insights.latest_mom_pct) }} MoM
+                            </span>
+                        {% endif %}
+                        <span class="text-muted ms-1">({{ insights.latest_month.short_period_label }})</span>
+                    </div>
+                </div>
+                <div class="kpi-icon kpi-icon-green"><i class="bi bi-currency-rupee"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-amber">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Average Daily Usage</div>
+                    <div class="kpi-value">{{ "{:,.1f}".format(insights.avg_daily_kwh) }} <span class="fs-6 fw-normal text-muted">kWh/d</span></div>
+                    <div class="small text-muted mt-2">
+                        Peak Month: <strong>{{ insights.peak_month.short_period_label }}</strong>
+                    </div>
+                </div>
+                <div class="kpi-icon kpi-icon-amber"><i class="bi bi-calendar-day"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="kpi-card kpi-green">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label mb-1">Est. Monthly Savings</div>
+                    <div class="kpi-value text-success">{{ currency }}{{ "{:,.0f}".format(insights.potential_savings_inr) }}</div>
+                    <div class="small text-muted mt-2">
+                        ~{{ "{:,.1f}".format(insights.potential_savings_kwh) }} kWh @ 10% target
+                    </div>
+                </div>
+                <div class="kpi-icon kpi-icon-green"><i class="bi bi-piggy-bank-fill"></i></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Monthly Consumption + 3-Month Forecast Chart -->
+<div class="panel-card p-4 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h5 class="fw-bold mb-0">Historical Monthly Consumption & 3-Month Forecast</h5>
+            <small class="text-muted">Actual kWh recorded for {{ selected_client.client_code }} with moving-average + seasonal projection</small>
+        </div>
+        <span class="badge badge-soft-green rounded-pill px-3 py-2">
+            {{ insights.high_periods|length }} High-Usage Month(s)
+        </span>
+    </div>
+    <div class="chart-container-lg">
+        <canvas id="historicalMonthlyChart"></canvas>
+    </div>
+</div>
+
+<!-- YoY Comparison + Daily Trend -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-6">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Year-over-Year Monthly Comparison</h5>
+            <small class="text-muted d-block mb-3">Compare seasonal demand across years (Jan – Dec)</small>
+            <div class="chart-container">
+                <canvas id="yoyComparisonChart"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="panel-card p-4 h-100">
+            <h5 class="fw-bold mb-0">Daily Usage & Peak Power Trend</h5>
+            <small class="text-muted d-block mb-3">Latest 90 recorded days — daily kWh & peak kW load</small>
+            <div class="chart-container">
+                <canvas id="dailyTrendChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Forecast Cards + Pattern Recommendations -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-5">
+        <div class="panel-card p-4 h-100">
+            <h6 class="fw-bold mb-1"><i class="bi bi-graph-up text-success me-2"></i>3-Month Baseline Forecast</h6>
+            <small class="text-muted d-block mb-3">Projected using historical data & current Indian tariff slabs</small>
+            <div class="d-flex flex-column gap-3">
+                {% for f in forecasts %}
+                <div class="p-3 rounded-3 border" style="background: #f8fbff;">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="fw-bold text-primary">{{ f.label }}</span>
+                        <span class="badge badge-soft-green rounded-pill">{{ f.method }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-baseline">
+                        <span class="fs-5 fw-bold">{{ "{:,.1f}".format(f.projected_kwh) }} <span class="small text-muted fw-normal">kWh</span></span>
+                        <span class="fw-bold text-success">Est. {{ currency }}{{ "{:,.2f}".format(f.estimated_bill_inr) }}</span>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-muted small">At least 3 months of historical data are needed for forecasting.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="panel-card p-4 h-100">
+            <h6 class="fw-bold mb-1"><i class="bi bi-lightbulb-fill text-warning me-2"></i>Pattern-Based Saving Recommendations</h6>
+            <small class="text-muted d-block mb-3">Automatically derived from {{ selected_client.client_code }}'s actual consumption profile</small>
+            <div class="row g-3">
+                {% for rec in insights.recommendations %}
+                <div class="col-md-6">
+                    <div class="p-3 rounded-3 border h-100 bg-white">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <i class="bi {{ rec.icon }} fs-5 text-primary"></i>
+                            <span class="badge {{ rec.badge_class }} rounded-pill" style="font-size:0.7rem;">{{ rec.priority }}</span>
+                        </div>
+                        <div class="fw-bold small mb-1">{{ rec.title }}</div>
+                        <div class="small text-muted">{{ rec.detail }}</div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Monthly Historical Table -->
+<div class="panel-card overflow-hidden">
+    <div class="p-3 px-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h6 class="fw-bold mb-0">Actual Historical Monthly Ledger</h6>
+            <small class="text-muted">Showing actual kWh alongside estimated Indian tariff bill (INR)</small>
+        </div>
+        <span class="badge badge-soft-blue rounded-pill px-3">{{ monthly_rows|length }} Months</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-modern">
+            <thead>
+                <tr>
+                    <th>Period</th>
+                    <th class="text-end">Actual kWh</th>
+                    <th class="text-end">Avg Daily</th>
+                    <th class="text-end">Peak Day</th>
+                    <th class="text-end">MoM %</th>
+                    <th class="text-end">YoY %</th>
+                    <th class="text-end">Est. Indian Bill (₹)</th>
+                    <th>Flag</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in monthly_rows %}
+                {% set m = row.record %}
+                <tr>
+                    <td class="fw-semibold">{{ m.period_label }}</td>
+                    <td class="text-end fw-bold text-primary">{{ "{:,.2f}".format(m.energy_kwh) }}</td>
+                    <td class="text-end text-muted">{{ "{:,.1f}".format(m.avg_daily_kwh) }} kWh</td>
+                    <td class="text-end text-muted">{{ "{:,.1f}".format(m.peak_daily_kwh) }} kWh</td>
+                    <td class="text-end">
+                        {% if m.mom_change_pct is not none %}
+                            <span class="fw-semibold {% if m.mom_change_pct > 0 %}text-danger{% else %}text-success{% endif %}">
+                                {{ "+%.1f%%"|format(m.mom_change_pct) if m.mom_change_pct > 0 else "%.1f%%"|format(m.mom_change_pct) }}
+                            </span>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td class="text-end">
+                        {% if m.yoy_change_pct is not none %}
+                            <span class="fw-semibold {% if m.yoy_change_pct > 0 %}text-danger{% else %}text-success{% endif %}">
+                                {{ "+%.1f%%"|format(m.yoy_change_pct) if m.yoy_change_pct > 0 else "%.1f%%"|format(m.yoy_change_pct) }}
+                            </span>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td class="text-end fw-bold text-success">{{ currency }}{{ "{:,.2f}".format(row.estimated_inr) }}</td>
+                    <td>
+                        {% if row.is_high %}
+                            <span class="badge badge-soft-red rounded-pill px-2">High Usage</span>
+                        {% else %}
+                            <span class="badge badge-soft-green rounded-pill px-2">Normal</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if selected_client %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const params = new URLSearchParams({
+        client: "{{ selected_client.client_code }}",
+        {% if selected_year %}year: "{{ selected_year }}"{% endif %}
+    });
+    fetch("{{ url_for('user.historical_chart_data') }}?" + params.toString())
+        .then(r => r.json())
+        .then(data => {
+            if (!data.has_data) return;
+            renderHistoricalMonthlyForecastChart("historicalMonthlyChart", data.monthly, data.forecast);
+            renderYoYComparisonChart("yoyComparisonChart", data.yoy.months, data.yoy.series);
+            renderDailyTrendChart("dailyTrendChart", data.daily.labels, data.daily.kwh, data.daily.peak_kw);
+        });
+});
+</script>
+{% endif %}
+{% endblock %}

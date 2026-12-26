@@ -229,3 +229,104 @@ class NotificationRead(db.Model):
     )
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
     read_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+# ==========================================================================
+# Real Historical Dataset Models (UCI ElectricityLoadDiagrams2011-2014 / CSV)
+# ==========================================================================
+
+
+class DatasetClient(db.Model):
+    """Represents a real meter/client imported from UCI dataset or CSV upload."""
+
+    __tablename__ = "dataset_clients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    client_code = db.Column(db.String(60), unique=True, nullable=False, index=True)
+    display_name = db.Column(db.String(120), nullable=False)
+    source = db.Column(db.String(40), nullable=False, default="UCI_LD2011_2014")
+    interval_minutes = db.Column(db.Integer, nullable=False, default=15)
+    start_date = db.Column(db.Date, nullable=True)
+    end_date = db.Column(db.Date, nullable=True)
+    total_kwh = db.Column(db.Float, nullable=False, default=0.0)
+    avg_daily_kwh = db.Column(db.Float, nullable=False, default=0.0)
+    avg_monthly_kwh = db.Column(db.Float, nullable=False, default=0.0)
+    peak_daily_kwh = db.Column(db.Float, nullable=False, default=0.0)
+    peak_date = db.Column(db.Date, nullable=True)
+    record_days = db.Column(db.Integer, nullable=False, default=0)
+    imported_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    daily_records = db.relationship(
+        "DatasetDailyUsage",
+        backref="client",
+        lazy=True,
+        cascade="all, delete-orphan",
+    )
+    monthly_records = db.relationship(
+        "DatasetMonthlyUsage",
+        backref="client",
+        lazy=True,
+        cascade="all, delete-orphan",
+    )
+
+    def __repr__(self) -> str:
+        return f"<DatasetClient {self.client_code} ({self.source})>"
+
+
+class DatasetDailyUsage(db.Model):
+    """Aggregated daily energy consumption (kWh) derived from 15-min kW readings."""
+
+    __tablename__ = "dataset_daily_usage"
+    __table_args__ = (
+        db.UniqueConstraint("client_id", "usage_date", name="uq_dataset_client_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(
+        db.Integer, db.ForeignKey("dataset_clients.id"), nullable=False, index=True
+    )
+    usage_date = db.Column(db.Date, nullable=False, index=True)
+    year = db.Column(db.Integer, nullable=False, index=True)
+    month = db.Column(db.Integer, nullable=False)
+    energy_kwh = db.Column(db.Float, nullable=False)  # sum(kW * interval_hours)
+    avg_power_kw = db.Column(db.Float, nullable=False, default=0.0)
+    peak_power_kw = db.Column(db.Float, nullable=False, default=0.0)
+    sample_count = db.Column(db.Integer, nullable=False, default=0)
+
+    def __repr__(self) -> str:
+        return f"<DatasetDailyUsage {self.client_id} {self.usage_date}: {self.energy_kwh:.2f} kWh>"
+
+
+class DatasetMonthlyUsage(db.Model):
+    """Aggregated monthly energy consumption (kWh) with MoM and YoY comparison metrics."""
+
+    __tablename__ = "dataset_monthly_usage"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "client_id", "year", "month", name="uq_dataset_client_year_month"
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(
+        db.Integer, db.ForeignKey("dataset_clients.id"), nullable=False, index=True
+    )
+    year = db.Column(db.Integer, nullable=False, index=True)
+    month = db.Column(db.Integer, nullable=False)
+    energy_kwh = db.Column(db.Float, nullable=False)
+    avg_daily_kwh = db.Column(db.Float, nullable=False, default=0.0)
+    peak_daily_kwh = db.Column(db.Float, nullable=False, default=0.0)
+    days_recorded = db.Column(db.Integer, nullable=False, default=0)
+    mom_change_pct = db.Column(db.Float, nullable=True)
+    yoy_change_pct = db.Column(db.Float, nullable=True)
+
+    @property
+    def period_label(self) -> str:
+        return datetime(self.year, self.month, 1).strftime("%B %Y")
+
+    @property
+    def short_period_label(self) -> str:
+        return datetime(self.year, self.month, 1).strftime("%b %Y")
+
+    def __repr__(self) -> str:
+        return f"<DatasetMonthlyUsage {self.client_id} {self.year}-{self.month:02d}: {self.energy_kwh:.2f} kWh>"

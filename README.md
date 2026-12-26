@@ -6,6 +6,25 @@ A full-stack web application built with **Python Flask**, **SQLite**, **Bootstra
 
 ---
 
+### Real Historical Dataset Integration (UCI ElectricityLoadDiagrams2011–2014)
+- **Official Source**: [UCI Machine Learning Repository – Dataset #321](https://archive.ics.uci.edu/dataset/321/electricityloaddiagrams2011)
+- **Streaming Preprocessor**: [import_dataset.py](import_dataset.py) & [utils/dataset_loader.py](utils/dataset_loader.py) stream `LD2011_2014.txt` directly from the ZIP archive without loading the full file into memory.
+- **Data Cleaning & Unit Conversion**:
+  - Handles semicolon (`;`) delimiters and European decimal commas (`,`).
+  - Converts 15-minute average power readings (**kW**) into energy consumed (**kWh**) using `kWh = kW × (15 / 60) = kW × 0.25`.
+  - Trims leading inactive zero-consumption periods before a meter went live.
+  - Aggregates into compact SQLite tables (`dataset_clients`, `dataset_daily_usage`, `dataset_monthly_usage`) with Month-over-Month (`MoM %`) and Year-over-Year (`YoY %`) metrics.
+- **Transparent Billing Distinction**: All actual kWh figures come verbatim from the dataset; all INR (₹) amounts are **estimated bills** calculated using the admin-configured **Indian tariff slabs** (never foreign utility tariffs).
+- **Custom CSV Import**: Administrators can upload any historical electricity CSV file from `/admin/datasets` (supports both `kWh` and `kW` with configurable interval minutes).
+- **Forecasting & Pattern Insights**: 3-month baseline forecasts combine a 3-month moving average with damped linear trend and same-month prior-year seasonality ([utils/forecasting.py](utils/forecasting.py)).
+
+To download and import additional real meters from the UCI archive:
+```powershell
+py import_dataset.py --clients MT_001,MT_002,MT_003,MT_004,MT_005,MT_006,MT_008,MT_010,MT_012,MT_015,MT_020,MT_100
+```
+
+---
+
 ## Features
 
 ### Consumer (User) Modules
@@ -53,9 +72,11 @@ Smart_Electricity_Monitoring/
 ├── README.md                  # Documentation & setup guide
 ├── instance/
 │   └── electricity_monitor.db # SQLite database (auto-created)
+├── import_dataset.py          # Streaming UCI dataset downloader & preprocessor
+├── data/raw/                  # Temporary folder for raw dataset archive (auto-cleaned)
 ├── models/
 │   ├── __init__.py
-│   └── database.py            # SQLAlchemy models
+│   └── database.py            # SQLAlchemy models (users, bills, tariffs, UCI datasets)
 ├── routes/
 │   ├── __init__.py
 │   ├── auth.py                # User & Admin authentication routes
