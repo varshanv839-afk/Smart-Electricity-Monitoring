@@ -28,6 +28,7 @@ from utils.auth_helpers import admin_required, get_current_user
 from utils.billing import validate_slab_range
 from utils.data_standardization import ensure_data_sources_registered
 from utils.dataset_loader import import_custom_csv
+from utils.insights import get_all_users_abnormal_consumption
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -75,6 +76,8 @@ def dashboard():
         .all()
     )
 
+    abnormal_users, abnormal_count = get_all_users_abnormal_consumption()
+
     return render_template(
         "admin/dashboard.html",
         total_users=total_users,
@@ -87,6 +90,8 @@ def dashboard():
         active_notifications=active_notifications,
         recent_readings=recent_readings,
         top_consumers=top_consumers_rows,
+        abnormal_users=abnormal_users,
+        abnormal_count=abnormal_count,
     )
 
 

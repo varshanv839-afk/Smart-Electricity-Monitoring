@@ -13,8 +13,10 @@ from .dataset_loader import (
 )
 from .forecasting import compute_historical_insights, forecast_next_months
 from .insights import (
+    analyze_user_abnormal_consumption,
     evaluate_and_create_alerts,
     generate_saving_suggestions,
+    get_all_users_abnormal_consumption,
     get_user_notifications,
 )
 from .seed import seed_database

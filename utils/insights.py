@@ -2,6 +2,214 @@ from config import Config
 from models import Bill, MeterReading, Notification, NotificationRead, db
 
 
+def analyze_user_abnormal_consumption(
+    user,
+    readings: list = None,
+    lookback_max: int = 6,
+    min_history: int = 3,
+    target_reading: MeterReading = None,
+) -> dict:
+    """
+    Statistical AI-based abnormal electricity consumption detector using a user's
+    real saved SQLite MeterReading history.
+
+    Compares the latest (or target) month against the previous 3–6 months of
+    available history using:
+    - Percentage deviation above historical mean
+    - Z-score (standard deviations above historical mean)
+
+    Never fabricates readings. Gracefully reports insufficient_data when fewer
+    than `min_history` previous months exist.
+    """
+    import math
+
+    if readings is None:
+        readings = (
+            MeterReading.query.filter_by(user_id=user.id)
+            .order_by(MeterReading.billing_year.desc(), MeterReading.billing_month.desc())
+            .all()
+        )
+
+    if not readings:
+        return {
+            "status": "insufficient_data",
+            "is_abnormal": False,
+            "severity": "info",
+            "latest_reading": None,
+            "latest_period": None,
+            "latest_units": 0.0,
+            "baseline_avg": None,
+            "baseline_std": None,
+            "threshold_kwh": None,
+            "history_months_used": 0,
+            "pct_increase": None,
+            "z_score": None,
+            "message": "No meter readings recorded yet. Add at least 4 months of readings to enable abnormal consumption detection.",
+            "chart": {"labels": [], "values": [], "baseline": [], "colors": []},
+        }
+
+    # Determine target reading and strictly prior readings (no future leakage)
+    if target_reading is not None:
+        latest = target_reading
+        prior = [
+            r
+            for r in readings
+            if r.id != latest.id
+            and (r.billing_year, r.billing_month) < (latest.billing_year, latest.billing_month)
+        ]
+    else:
+        latest = readings[0]
+        prior = readings[1:]
+
+    history = prior[:lookback_max]
+    hist_count = len(history)
+
+    if hist_count < min_history:
+        needed = min_history - hist_count
+        return {
+            "status": "insufficient_data",
+            "is_abnormal": False,
+            "severity": "info",
+            "latest_reading": latest,
+            "latest_period": latest.period_label,
+            "latest_units": round(float(latest.units_consumed), 2),
+            "baseline_avg": None,
+            "baseline_std": None,
+            "threshold_kwh": None,
+            "history_months_used": hist_count,
+            "pct_increase": None,
+            "z_score": None,
+            "message": (
+                f"Insufficient historical data ({hist_count} previous month(s) found; "
+                f"need {needed} more to establish a reliable 3–6 month baseline)."
+            ),
+            "chart": {"labels": [], "values": [], "baseline": [], "colors": []},
+        }
+
+    hist_vals = [float(r.units_consumed) for r in history]
+    latest_val = float(latest.units_consumed)
+    baseline_avg = sum(hist_vals) / hist_count
+
+    if hist_count > 1:
+        variance = sum((v - baseline_avg) ** 2 for v in hist_vals) / (hist_count - 1)
+        baseline_std = math.sqrt(variance)
+    else:
+        baseline_std = 0.0
+
+    pct_increase = (
+        ((latest_val - baseline_avg) / baseline_avg) * 100.0
+        if baseline_avg > 0
+        else 0.0
+    )
+    z_score = (
+        (latest_val - baseline_avg) / baseline_std
+        if baseline_std > 0
+        else (0.0 if latest_val <= baseline_avg else 9.99)
+    )
+
+    # Anomaly threshold: 25% above baseline average OR >= 1.8 sigma (with >= 15% rise)
+    pct_threshold_kwh = baseline_avg * 1.25
+    z_threshold_kwh = baseline_avg + (1.8 * baseline_std) if baseline_std > 0 else pct_threshold_kwh
+    threshold_kwh = round(min(pct_threshold_kwh, z_threshold_kwh) if pct_increase >= 15 else pct_threshold_kwh, 2)
+
+    if baseline_avg > 0 and (pct_increase >= 35.0 or (z_score >= 2.5 and pct_increase >= 20.0)):
+        status = "critical"
+        is_abnormal = True
+        severity = "alert"
+        message = (
+            f"Critical abnormal consumption in {latest.period_label}: {latest_val:.1f} kWh is "
+            f"{pct_increase:+.1f}% above your {hist_count}-month average ({baseline_avg:.1f} kWh, "
+            f"Z-score: {z_score:.2f}σ). Inspect heavy appliances or meter health."
+        )
+    elif baseline_avg > 0 and (pct_increase >= 25.0 or (z_score >= 1.8 and pct_increase >= 15.0)):
+        status = "abnormal"
+        is_abnormal = True
+        severity = "warning"
+        message = (
+            f"Abnormal consumption detected in {latest.period_label}: {latest_val:.1f} kWh is "
+            f"{pct_increase:+.1f}% higher than your {hist_count}-month average ({baseline_avg:.1f} kWh, "
+            f"Z-score: {z_score:.2f}σ)."
+        )
+    else:
+        status = "normal"
+        is_abnormal = False
+        severity = "success"
+        direction = "above" if pct_increase >= 0 else "below"
+        message = (
+            f"Normal consumption in {latest.period_label}: {latest_val:.1f} kWh is "
+            f"{abs(pct_increase):.1f}% {direction} your {hist_count}-month average ({baseline_avg:.1f} kWh)."
+        )
+
+    # Chronological chart series: prior 3–6 months + latest month
+    ordered = list(reversed(history)) + [latest]
+    labels = [r.short_period_label for r in ordered]
+    values = [round(float(r.units_consumed), 2) for r in ordered]
+    baseline_line = [round(baseline_avg, 2)] * len(ordered)
+    colors = [
+        "rgba(29, 111, 184, 0.78)" for _ in history
+    ] + [
+        "#ef4444" if status == "critical" else ("#f59e0b" if status == "abnormal" else "#10b981")
+    ]
+
+    return {
+        "status": status,
+        "is_abnormal": is_abnormal,
+        "severity": severity,
+        "latest_reading": latest,
+        "latest_period": latest.period_label,
+        "latest_units": round(latest_val, 2),
+        "baseline_avg": round(baseline_avg, 2),
+        "baseline_std": round(baseline_std, 2),
+        "threshold_kwh": threshold_kwh,
+        "history_months_used": hist_count,
+        "pct_increase": round(pct_increase, 1),
+        "z_score": round(z_score, 2),
+        "message": message,
+        "chart": {
+            "labels": labels,
+            "values": values,
+            "baseline": baseline_line,
+            "colors": colors,
+        },
+    }
+
+
+def get_all_users_abnormal_consumption():
+    """Evaluate abnormal consumption status for all registered consumers (admin view)."""
+    from models import User
+
+    consumers = User.query.filter_by(role="user").order_by(User.full_name.asc()).all()
+    results = []
+    abnormal_count = 0
+    for u in consumers:
+        analysis = analyze_user_abnormal_consumption(u)
+        if analysis["is_abnormal"]:
+            abnormal_count += 1
+        results.append({"user": u, "analysis": analysis})
+
+    # Sort critical/abnormal first, then normal, then insufficient data
+    rank = {"critical": 0, "abnormal": 1, "normal": 2, "insufficient_data": 3}
+    results.sort(
+        key=lambda item: (
+            rank.get(item["analysis"]["status"], 4),
+            -(item["analysis"]["pct_increase"] or -999),
+        )
+    )
+    return results, abnormal_count
+
+
+def _abnormal_period_alert_exists(user_id: int, period_label: str) -> bool:
+    """Prevent duplicate abnormal-consumption alerts for the same user & billing period."""
+    return (
+        Notification.query.filter(
+            Notification.target_user_id == user_id,
+            Notification.is_system.is_(True),
+            Notification.title.like(f"Abnormal Consumption Detected%{period_label}%"),
+        ).first()
+        is not None
+    )
+
+
 def evaluate_and_create_alerts(user, reading: MeterReading, bill: Bill):
     """
     Analyze a newly added or updated meter reading and create high-consumption
@@ -94,6 +302,24 @@ def evaluate_and_create_alerts(user, reading: MeterReading, bill: Bill):
                 )
                 db.session.add(alert)
                 created_alerts.append(alert)
+
+    # 4. Statistical AI abnormal consumption detection (vs previous 3–6 months)
+    anomaly = analyze_user_abnormal_consumption(user, target_reading=reading)
+    if anomaly["is_abnormal"]:
+        title = (
+            f"Abnormal Consumption Detected ({anomaly['pct_increase']:+.1f}% vs Avg) – {period}"
+        )
+        if not _abnormal_period_alert_exists(user.id, period):
+            alert = Notification(
+                title=title,
+                message=anomaly["message"],
+                category=anomaly["severity"],  # 'alert' or 'warning'
+                target_user_id=user.id,
+                is_system=True,
+                is_active=True,
+            )
+            db.session.add(alert)
+            created_alerts.append(alert)
 
     if created_alerts:
         db.session.commit()

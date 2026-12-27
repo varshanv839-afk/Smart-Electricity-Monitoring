@@ -36,6 +36,7 @@ from utils.billing import (
 )
 from utils.forecasting import compute_historical_insights, forecast_next_months
 from utils.insights import (
+    analyze_user_abnormal_consumption,
     evaluate_and_create_alerts,
     generate_saving_suggestions,
     get_user_notifications,
@@ -131,6 +132,7 @@ def dashboard():
 
     dataset_client_count = DatasetClient.query.count()
     default_client = DatasetClient.query.order_by(DatasetClient.client_code.asc()).first()
+    anomaly = analyze_user_abnormal_consumption(user, readings=readings)
 
     return render_template(
         "user/dashboard.html",
@@ -156,6 +158,7 @@ def dashboard():
         total_months=len(readings),
         dataset_client_count=dataset_client_count,
         default_client=default_client,
+        anomaly=anomaly,
     )
 
 

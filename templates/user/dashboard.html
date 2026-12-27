@@ -120,6 +120,72 @@
 </div>
 {% endif %}
 
+<!-- AI-Based Abnormal Consumption Detection Panel -->
+<div class="panel-card p-4 mb-4 {% if anomaly.status == 'critical' %}border-start border-4 border-danger{% elif anomaly.status == 'abnormal' %}border-start border-4 border-warning{% elif anomaly.status == 'normal' %}border-start border-4 border-success{% endif %}">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h5 class="fw-bold mb-1">
+                <i class="bi bi-shield-exclamation {% if anomaly.status == 'critical' %}text-danger{% elif anomaly.status == 'abnormal' %}text-warning{% else %}text-success{% endif %} me-2"></i>
+                AI Abnormal Consumption Detection
+            </h5>
+            <small class="text-muted">Statistical Z-score &amp; percentage comparison against your previous 3–6 months of real readings</small>
+        </div>
+        <span class="badge {% if anomaly.status == 'critical' %}badge-soft-red{% elif anomaly.status == 'abnormal' %}badge-soft-amber{% elif anomaly.status == 'normal' %}badge-soft-green{% else %}badge-soft-blue{% endif %} rounded-pill px-3 py-2">
+            {% if anomaly.status == 'critical' %}Critical Anomaly
+            {% elif anomaly.status == 'abnormal' %}Abnormal High Usage
+            {% elif anomaly.status == 'normal' %}Normal Usage
+            {% else %}Insufficient History{% endif %}
+        </span>
+    </div>
+
+    {% if anomaly.status == 'insufficient_data' %}
+        <div class="alert alert-info border-0 small mb-0">
+            <i class="bi bi-info-circle-fill me-2"></i>{{ anomaly.message }}
+        </div>
+    {% else %}
+        <div class="row g-3 align-items-center">
+            <div class="col-lg-5">
+                <p class="small text-secondary mb-3">{{ anomaly.message }}</p>
+                <div class="row g-2 small">
+                    <div class="col-6">
+                        <div class="p-2 px-3 rounded-3 bg-light border">
+                            <div class="text-muted fw-semibold">Latest ({{ anomaly.latest_period }})</div>
+                            <div class="fs-5 fw-bold text-primary">{{ "%.1f"|format(anomaly.latest_units) }} kWh</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="p-2 px-3 rounded-3 bg-light border">
+                            <div class="text-muted fw-semibold">{{ anomaly.history_months_used }}-Mo Average</div>
+                            <div class="fs-5 fw-bold text-dark">{{ "%.1f"|format(anomaly.baseline_avg) }} kWh</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="p-2 px-3 rounded-3 bg-light border">
+                            <div class="text-muted fw-semibold">Change vs Avg</div>
+                            <div class="fs-5 fw-bold {% if anomaly.pct_increase >= 25 %}text-danger{% elif anomaly.pct_increase > 0 %}text-warning{% else %}text-success{% endif %}">
+                                {{ "%+.1f%%"|format(anomaly.pct_increase) }}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="p-2 px-3 rounded-3 bg-light border">
+                            <div class="text-muted fw-semibold">Z-Score</div>
+                            <div class="fs-5 fw-bold {% if anomaly.z_score >= 2.5 %}text-danger{% elif anomaly.z_score >= 1.8 %}text-warning{% else %}text-success{% endif %}">
+                                {{ "%.2f"|format(anomaly.z_score) }}σ
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="chart-container" style="height: 220px;">
+                    <canvas id="anomalyComparisonChart"></canvas>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+</div>
+
 <!-- Charts Row -->
 <div class="row g-4 mb-4">
     <div class="col-lg-8">
@@ -271,6 +337,53 @@ document.addEventListener("DOMContentLoaded", () => {
     const slabLabels = {{ latest_breakdown | map(attribute='name') | list | tojson }};
     const slabAmounts = {{ latest_breakdown | map(attribute='amount') | list | tojson }};
     renderSlabDoughnutChart("slabDoughnutChart", slabLabels, slabAmounts);
+    {% endif %}
+
+    {% if anomaly.status != 'insufficient_data' and anomaly.chart.labels %}
+    const aCtx = document.getElementById("anomalyComparisonChart");
+    if (aCtx && typeof Chart !== "undefined") {
+        new Chart(aCtx, {
+            data: {
+                labels: {{ anomaly.chart.labels | tojson }},
+                datasets: [
+                    {
+                        type: "bar",
+                        label: "Monthly Units (kWh)",
+                        data: {{ anomaly.chart['values'] | tojson }},
+                        backgroundColor: {{ anomaly.chart.colors | tojson }},
+                        borderRadius: 6,
+                        maxBarThickness: 42
+                    },
+                    {
+                        type: "line",
+                        label: "{{ anomaly.history_months_used }}-Mo Baseline Avg (kWh)",
+                        data: {{ anomaly.chart.baseline | tojson }},
+                        borderColor: "#0f4c81",
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        pointRadius: 0,
+                        fill: false
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "top", labels: { usePointStyle: true, boxWidth: 8 } },
+                    tooltip: {
+                        callbacks: {
+                            label: (c) => `${c.dataset.label}: ${Number(c.raw).toFixed(1)} kWh`
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false } },
+                    y: { beginAtZero: true, title: { display: true, text: "Units (kWh)" } }
+                }
+            }
+        });
+    }
     {% endif %}
 });
 </script>
