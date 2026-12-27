@@ -46,6 +46,7 @@ from utils.insights import evaluate_and_create_alerts
 from utils.meter_ocr import (
     extract_meter_reading,
     get_ocr_capabilities,
+    validate_against_previous_reading,
     validate_meter_image,
 )
 
@@ -125,6 +126,12 @@ def scanner():
         active_scan = MeterScan.query.filter_by(id=active_id, user_id=user.id).first()
 
     prev_reading = _get_latest_confirmed_reading(user.id)
+    prev_val = prev_reading.current_reading if prev_reading else None
+    accuracy_check = (
+        validate_against_previous_reading(active_scan.extracted_reading, prev_val)
+        if active_scan
+        else None
+    )
     today = date.today()
     return render_template(
         "user/scanner.html",
@@ -132,6 +139,7 @@ def scanner():
         caps=caps,
         scans=scans,
         active_scan=active_scan,
+        accuracy_check=accuracy_check,
         prev_reading=prev_reading,
         suggested_prev=prev_reading.current_reading if prev_reading else 0.0,
         default_year=today.year,

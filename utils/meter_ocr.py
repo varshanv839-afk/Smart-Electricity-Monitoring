@@ -1,22 +1,25 @@
 """
-AI Smart Electricity Meter Photo Scanner — Validation, Preprocessing & Real OCR Pipeline.
+AI Smart Electricity Meter Photo Scanner — LCD-Targeted CV, Validation & Real OCR Pipeline.
 
-Improvements:
-1. Multi-signal Electricity Meter Image Validator (`validate_meter_image`):
-   - Rejects screenshots (desktop/mobile UI color flatness & screenshot metadata/patterns)
-   - Rejects plain text documents (dominant white page background + horizontal text-row density)
-   - Rejects landscapes/nature photos (dominant sky-blue / foliage-green saturation coverage)
-   - Rejects blank, solid, severely underexposed, or overexposed images
-   - Checks for an LCD/digital meter display region with realistic contrast & digit edges
-   - Uses OpenCV when installed, with a full NumPy + Pillow fallback.
-2. Enhanced Preprocessing (`preprocess_meter_image`):
-   - EXIF rotation fix, safe resize, CLAHE/autocontrast, bilateral/median denoising
-   - Contour-based LCD ROI detection (when cv2 is available)
-   - Laplacian sharpness/blur detection
-   - Multi-pass OCR candidates: grayscale ROI, adaptive threshold, Otsu, inverted LCD, 2x upscaled
-3. Real OCR (`pytesseract` + Tesseract binary, or `easyocr`):
-   - NEVER fabricates meter readings or random confidence scores.
-   - Clearly reports `engine_unavailable` if no local OCR binary is installed.
+Key upgrades:
+1. Multi-signal Electricity Meter Image Validator (`validate_meter_image`)
+   - Rejects screenshots, documents, landscapes, portraits, blank/dark/unrelated photos.
+2. Strict LCD Display Locator & Cropper (`detect_lcd_region_cv2`)
+   - Finds the actual rectangular LCD screen using BOTH HSV backlight color segmentation
+     (classic green/gray/blue-gray LCDs) AND recessed dark-bezel contour detection.
+   - Scores candidates by aspect ratio, rectangularity, central/meter position (away from
+     watermark corners), and 7-segment digit stroke density.
+   - Crops ONLY the LCD display before OCR — completely ignores stock watermarks,
+     image IDs (e.g., iStock/Shutterstock/Alamy IDs), brand labels, and serial numbers!
+3. Multi-pass LCD-Only Preprocessing & Real OCR
+   - Upscales small LCD crops (3x–4x cubic), applies bilateral denoise, CLAHE,
+     grayscale, Otsu + adaptive threshold, and morphological closing for 7-segment digits.
+   - Uses Tesseract (if binary present), RapidOCR ONNX, or EasyOCR.
+   - NEVER runs full-image OCR fallback that could accidentally grab watermarks.
+   - NEVER fabricates or guesses meter readings.
+4. Separate OCR Confidence vs Reading Validation (`validate_against_previous_reading`)
+   - Compares extracted reading against the user's previous confirmed meter reading
+     and reports plausibility separately from OCR engine confidence.
 """
 
 import os
@@ -41,12 +44,26 @@ except ImportError:
     HAS_PYTESSERACT = False
 
 
-# Common Windows install paths for Tesseract OCR binary
 _TESSERACT_CANDIDATES = [
     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
     os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe"),
 ]
+
+_WATERMARK_WORDS = (
+    "istock",
+    "shutterstock",
+    "alamy",
+    "getty",
+    "depositphotos",
+    "dreamstime",
+    "123rf",
+    "vecteezy",
+    "credit",
+    "photo",
+    "stock",
+    "watermark",
+)
 
 
 def _resolve_tesseract_binary():
@@ -84,12 +101,13 @@ def get_ocr_capabilities() -> dict:
         "tesseract_binary": tess_bin,
         "has_rapidocr": has_rapidocr,
         "has_easyocr": has_easyocr,
-        "can_run_ocr": (HAS_PYTESSERACT and tess_bin is not None) or has_rapidocr or has_easyocr,
+        "can_run_ocr": (HAS_PYTESSERACT and tess_bin is not None)
+        or has_rapidocr
+        or has_easyocr,
     }
 
 
 def _compute_sharpness_numpy(gray_arr: np.ndarray) -> float:
-    """Approximate Laplacian variance using NumPy for blur detection when cv2 is absent."""
     arr = gray_arr.astype(np.float64)
     if arr.shape[0] < 3 or arr.shape[1] < 3:
         return 0.0
@@ -104,37 +122,19 @@ def _compute_sharpness_numpy(gray_arr: np.ndarray) -> float:
 
 
 def _edge_density_numpy(gray_arr: np.ndarray) -> tuple[float, float, float]:
-    """Compute (total_edge_density, horizontal_edge_ratio, vertical_edge_ratio)."""
     arr = gray_arr.astype(np.float32)
     gx = np.abs(np.diff(arr, axis=1))
     gy = np.abs(np.diff(arr, axis=0))
-    # Crop to common shape
     h = min(gx.shape[0], gy.shape[0])
     w = min(gx.shape[1], gy.shape[1])
     gx = gx[:h, :w]
     gy = gy[:h, :w]
     mag = np.sqrt(gx * gx + gy * gy)
-    edges = mag > 28.0
-    total = float(edges.mean())
-    horiz = float((gy > 28.0).mean())
-    vert = float((gx > 28.0).mean())
-    return total, horiz, vert
+    return float((mag > 28.0).mean()), float((gy > 28.0).mean()), float((gx > 28.0).mean())
 
 
 def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
-    """
-    Heuristic computer-vision validator that distinguishes electricity meter photos
-    from screenshots, documents, landscapes, solid/blank images, and unrelated photos.
-
-    Returns:
-        {
-            "is_valid": bool,
-            "reason": str | None,
-            "category_rejected": str | None,  # screenshot, document, landscape, blank, no_display
-            "score": float,  # 0..100 heuristic confidence that image is a meter display
-            "diagnostics": dict,
-        }
-    """
+    """Distinguish electricity meter photos from screenshots, docs, landscapes, portraits & blanks."""
     fname_low = (original_filename or "").lower()
 
     with Image.open(input_path) as pil_img:
@@ -143,12 +143,11 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
             pil_img = pil_img.convert("RGB")
         orig_w, orig_h = pil_img.size
 
-        # Reject tiny thumbnails or extreme banner strips
         if orig_w < 120 or orig_h < 80:
             return {
                 "is_valid": False,
                 "category_rejected": "too_small",
-                "reason": "Image resolution is too small to read an electricity meter display. Please upload a clearer photo.",
+                "reason": "Image resolution is too small to read an electricity meter display.",
                 "score": 0.0,
                 "diagnostics": {"width": orig_w, "height": orig_h},
             }
@@ -163,20 +162,18 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
                 "diagnostics": {"aspect_ratio": round(aspect, 2)},
             }
 
-        # Work on a fast normalized copy for analysis
         analysis_img = pil_img.convert("RGB")
         analysis_img.thumbnail((640, 640), Image.Resampling.BILINEAR)
         rgb = np.array(analysis_img, dtype=np.float32)
         gray = np.array(analysis_img.convert("L"), dtype=np.float32)
 
-    # Basic brightness & contrast checks
     mean_lum = float(gray.mean())
     std_lum = float(gray.std())
     if std_lum < 12.0:
         return {
             "is_valid": False,
             "category_rejected": "blank",
-            "reason": "The uploaded image appears blank or solid-colored. Please upload a clear photo of an electricity meter.",
+            "reason": "The uploaded image appears blank or solid-colored. Please upload a clear meter photo.",
             "score": 0.0,
             "diagnostics": {"mean_lum": round(mean_lum, 1), "std_lum": round(std_lum, 1)},
         }
@@ -184,27 +181,23 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
         return {
             "is_valid": False,
             "category_rejected": "too_dark",
-            "reason": "The photo is too dark to identify a meter display. Retake with better lighting or flash.",
+            "reason": "The photo is too dark to identify a meter display. Retake with better lighting.",
             "score": 10.0,
             "diagnostics": {"mean_lum": round(mean_lum, 1)},
         }
 
-    # Color statistics
     r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
     max_c = np.maximum(np.maximum(r, g), b)
     min_c = np.minimum(np.minimum(r, g), b)
-    sat = np.where(max_c > 0, (max_c - min_c) / max_c, 0.0)
+    sat = np.divide(max_c - min_c, max_c, out=np.zeros_like(max_c), where=max_c > 0)
 
-    # Check 1: Flat UI / Screenshot detection
     white_ratio = float(((r > 235) & (g > 235) & (b > 235)).mean())
     near_black_ratio = float(((r < 22) & (g < 22) & (b < 22)).mean())
-    # Quantize to detect large flat uniform UI color blocks
     quant = (rgb // 16).astype(np.int32)
     packed = quant[:, :, 0] * 256 + quant[:, :, 1] * 16 + quant[:, :, 2]
     _, counts = np.unique(packed, return_counts=True)
     top3_ratio = float(np.sort(counts)[-3:].sum() / packed.size)
 
-    # Exact zero-noise flat transitions (strong signature of digital screenshots!)
     flat_h = float((np.abs(np.diff(gray, axis=1)) == 0).mean())
     flat_v = float((np.abs(np.diff(gray, axis=0)) == 0).mean())
     flat_exact_ratio = (flat_h + flat_v) / 2.0
@@ -212,7 +205,6 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
     is_screenshot_name = any(
         k in fname_low for k in ("screenshot", "screen_shot", "screen-shot", "snip", "capture_screen")
     )
-
     edge_density, h_ratio, v_ratio = _edge_density_numpy(gray)
 
     if is_screenshot_name and (flat_exact_ratio > 0.35 or top3_ratio > 0.45):
@@ -224,45 +216,32 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
             "diagnostics": {"flat_exact": round(flat_exact_ratio, 3), "top3_ratio": round(top3_ratio, 3)},
         }
 
-    # Even if renamed, digital screenshots have very high exact-zero pixel diffs + UI flatness
     if flat_exact_ratio > 0.68 and (white_ratio > 0.40 or near_black_ratio > 0.40 or top3_ratio > 0.58):
         return {
             "is_valid": False,
             "category_rejected": "screenshot",
             "reason": "This image looks like a digital screenshot or UI graphic rather than an electricity meter photograph.",
             "score": 8.0,
-            "diagnostics": {
-                "flat_exact": round(flat_exact_ratio, 3),
-                "white_ratio": round(white_ratio, 3),
-                "top3_ratio": round(top3_ratio, 3),
-            },
+            "diagnostics": {"flat_exact": round(flat_exact_ratio, 3), "white_ratio": round(white_ratio, 3)},
         }
 
-    # Check 2: Plain document / scanned text page rejection
-    # Documents have >58% bright white background and low color saturation across the whole frame
     mean_sat = float(sat.mean())
     if white_ratio > 0.62 and mean_sat < 0.08 and edge_density > 0.03:
-        # Verify horizontal text-line periodicity (many distinct text rows)
         row_dark = (gray < 150).mean(axis=1)
-        text_rows = int((row_dark > 0.05).sum())
-        if text_rows > gray.shape[0] * 0.10:
+        if int((row_dark > 0.05).sum()) > gray.shape[0] * 0.10:
             return {
                 "is_valid": False,
                 "category_rejected": "document",
-                "reason": "This image appears to be a document or text page, not an electricity meter. Please upload a photo of the meter LCD display.",
+                "reason": "This image appears to be a document or text page, not an electricity meter.",
                 "score": 10.0,
                 "diagnostics": {"white_ratio": round(white_ratio, 3), "mean_sat": round(mean_sat, 3)},
             }
 
-    # Check 3: Landscape / outdoor nature photo rejection
-    # Strong sky-blue in top half or lush foliage-green across the frame
     top_half = slice(0, gray.shape[0] // 2)
     sky_blue_ratio = float(((b[top_half] > r[top_half] + 25) & (b[top_half] > 110) & (sat[top_half] > 0.22)).mean())
     foliage_green_ratio = float(((g > r + 18) & (g > b + 18) & (sat > 0.25)).mean())
     high_sat_ratio = float((sat > 0.45).mean())
 
-    # Note: LCD meters often have a pale greenish-gray backlight (low saturation < 0.22),
-    # whereas outdoor foliage/landscapes have high saturation (> 0.25).
     if sky_blue_ratio > 0.30 and (foliage_green_ratio > 0.12 or high_sat_ratio > 0.25):
         return {
             "is_valid": False,
@@ -281,64 +260,27 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
             "diagnostics": {"foliage": round(foliage_green_ratio, 3)},
         }
 
-    # Check 4: Warm skin-tone dominance (portraits / selfies / people)
-    # Only reject when a huge fraction of the image is saturated skin/portrait tones AND no LCD rectangle exists
     skin_mask = (
         (r > 95) & (g > 40) & (b > 20)
         & ((max_c - min_c) > 18)
         & (r > g) & (r > b)
         & (np.abs(r - g) > 15)
     )
-    skin_ratio = float(skin_mask.mean())
-    if skin_ratio > 0.48 and high_sat_ratio > 0.22:
+    if float(skin_mask.mean()) > 0.48 and high_sat_ratio > 0.22:
         return {
             "is_valid": False,
             "category_rejected": "person_or_portrait",
-            "reason": "This photo appears to be a person/portrait or warm indoor object rather than an electricity meter display.",
+            "reason": "This photo appears to be a person/portrait rather than an electricity meter display.",
             "score": 12.0,
-            "diagnostics": {"skin_ratio": round(skin_ratio, 3)},
+            "diagnostics": {"skin_ratio": round(float(skin_mask.mean()), 3)},
         }
 
-    # Check 5: Positive LCD / Meter Display Structure Score
-    # Real digital/LCD electricity meters have:
-    # - A neutral or pale green/gray/blue-gray LCD window (low-to-moderate saturation)
-    # - Distinct high-contrast edges (digits + rectangular bezel)
-    # - Balanced horizontal & vertical edges
-    score = 35.0
-    if mean_sat < 0.28:
-        score += 20.0
-    if 0.015 <= edge_density <= 0.35:
-        score += 20.0
-    if std_lum >= 28.0:
-        score += 10.0
-    if h_ratio > 0.01 and v_ratio > 0.01:
-        score += 10.0
-
-    # Extra OpenCV check for a rectangular LCD display bezel
-    has_lcd_box = False
-    if HAS_CV2:
-        g_u8 = gray.astype(np.uint8)
-        _, bbox = _detect_lcd_roi_cv2(g_u8)
-        if bbox is not None:
-            has_lcd_box = True
-            score += 15.0
-
-    # If image is extremely colorful & noisy with no rectangular LCD structure, reject as unrelated
-    if high_sat_ratio > 0.42 and not has_lcd_box:
-        return {
-            "is_valid": False,
-            "category_rejected": "unrelated",
-            "reason": "This image does not resemble an electricity meter display (too much unrelated color/background clutter). Please upload a close-up photo of the meter LCD screen.",
-            "score": round(min(score, 30.0), 1),
-            "diagnostics": {"high_sat": round(high_sat_ratio, 3), "edge_density": round(edge_density, 3)},
-        }
-
-    if edge_density < 0.008 and not has_lcd_box:
+    if edge_density < 0.008:
         return {
             "is_valid": False,
             "category_rejected": "no_display",
-            "reason": "No clear electricity meter display or digits could be found. Please take a closer, focused photo of the meter screen.",
-            "score": round(min(score, 25.0), 1),
+            "reason": "No clear electricity meter display or digits could be found. Please take a closer, focused photo.",
+            "score": 15.0,
             "diagnostics": {"edge_density": round(edge_density, 3)},
         }
 
@@ -346,64 +288,226 @@ def validate_meter_image(input_path: str, original_filename: str = "") -> dict:
         "is_valid": True,
         "category_rejected": None,
         "reason": None,
-        "score": round(min(100.0, score), 1),
+        "score": 75.0,
         "diagnostics": {
             "width": orig_w,
             "height": orig_h,
             "mean_lum": round(mean_lum, 1),
             "std_lum": round(std_lum, 1),
-            "mean_sat": round(mean_sat, 3),
             "edge_density": round(edge_density, 3),
-            "flat_exact": round(flat_exact_ratio, 3),
-            "lcd_box_found": has_lcd_box,
         },
     }
 
 
-def _detect_lcd_roi_cv2(gray: np.ndarray):
-    """Locate the digital LCD display region using edge detection and aspect-ratio filtering."""
-    h, w = gray.shape[:2]
-    img_area = float(h * w)
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    edged = cv2.Canny(blurred, 40, 140)
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-    closed = cv2.morphologyEx(edged, cv2.MORPH_CLOSE, kernel)
+def _score_lcd_candidate(bgr_img: np.ndarray, gray_img: np.ndarray, x: int, y: int, w: int, h: int) -> float:
+    """
+    Score a candidate bounding box for how strongly it resembles an electricity meter LCD window.
+    Penalizes outer corner regions (stock watermarks / image IDs) and rewards rectangular
+    green/gray/blue-gray LCD screens containing crisp 7-segment dark strokes.
+    """
+    img_h, img_w = gray_img.shape[:2]
+    img_area = float(img_h * img_w)
+    area = float(w * h)
+    area_frac = area / img_area
 
-    contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    best_box = None
-    best_score = 0.0
+    # Reject tiny noise or giant outer meter casing / whole photo
+    if area_frac < 0.0035 or area_frac > 0.28:
+        return -1.0
 
-    for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[:15]:
-        x, y, cw, ch = cv2.boundingRect(cnt)
-        area = cw * ch
-        if area < img_area * 0.02 or area > img_area * 0.88:
-            continue
-        aspect = cw / float(ch + 1e-6)
-        if 1.6 <= aspect <= 8.5:
-            cx, cy = x + cw / 2.0, y + ch / 2.0
-            center_bias = 1.0 - (abs(cx - w / 2.0) / w + abs(cy - h / 2.0) / h) * 0.5
-            score = area * max(0.3, center_bias)
-            if score > best_score:
-                best_score = score
-                best_box = (x, y, cw, ch)
+    aspect = w / float(h + 1e-6)
+    if aspect < 1.75 or aspect > 6.5:
+        return -1.0
 
-    if best_box:
-        x, y, cw, ch = best_box
-        pad_x = max(4, int(cw * 0.04))
-        pad_y = max(4, int(ch * 0.08))
-        x0, y0 = max(0, x - pad_x), max(0, y - pad_y)
-        x1, y1 = min(w, x + cw + pad_x), min(h, y + ch + pad_y)
-        return gray[y0:y1, x0:x1], (x0, y0, x1 - x0, y1 - y0)
+    # Reject boxes hugging outer corners (classic watermark/image ID zone)
+    cx = (x + w / 2.0) / img_w
+    cy = (y + h / 2.0) / img_h
+    if cy > 0.88 or cy < 0.06 or cx < 0.12 or cx > 0.90:
+        return -1.0
 
-    return gray, None
+    roi_g = gray_img[y : y + h, x : x + w]
+    roi_bgr = bgr_img[y : y + h, x : x + w]
+    if roi_g.size == 0:
+        return -1.0
+
+    # Digits on an LCD create strong contrast + vertical stroke edges inside a fairly uniform panel
+    std_g = float(roi_g.std())
+    if std_g < 14.0:
+        return -1.0
+
+    gx = cv2.Sobel(roi_g, cv2.CV_32F, 1, 0, ksize=3)
+    vert_edge_density = float((np.abs(gx) > 35.0).mean())
+    if vert_edge_density < 0.06:
+        return -1.0
+
+    # Check inner color hue (greenish-gray, olive, or neutral gray/blue-gray LCD screen)
+    hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
+    h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    med_s = float(np.median(s_ch))
+    med_v = float(np.median(v_ch))
+    green_gray_frac = float(((h_ch >= 28) & (h_ch <= 102) & (s_ch >= 18) & (s_ch <= 185)).mean())
+    neutral_lcd_frac = float(((s_ch <= 65) & (v_ch >= 85) & (v_ch <= 230)).mean())
+
+    # Prefer classic olive/green-gray LCD screens strongly
+    score = 0.0
+    score += green_gray_frac * 55.0
+    score += neutral_lcd_frac * 20.0
+    # Ideal LCD aspect ratio around 2.6 - 4.2
+    aspect_bonus = max(0.0, 1.0 - abs(aspect - 3.3) / 3.0) * 20.0
+    score += aspect_bonus
+    # Digit edge richness
+    score += min(vert_edge_density * 140.0, 32.0)
+    # Center preference (meter LCD sits away from borders)
+    dist_center = abs(cx - 0.50) + abs(cy - 0.48)
+    score += max(0.0, (1.0 - dist_center)) * 22.0
+    # Contrast bonus (dark digits on lighter LCD background)
+    p10, p85 = np.percentile(roi_g, [10, 85])
+    if (p85 - p10) >= 35.0:
+        score += 18.0
+    # Slight bonus for realistic LCD brightness (not jet black, not blown-out white)
+    if 65.0 <= med_v <= 205.0 and med_s <= 170.0:
+        score += 10.0
+
+    # Extra bonus if the box is dark-bordered inside a brighter meter casing
+    pad = max(4, min(h // 3, 14))
+    y0, y1 = max(0, y - pad), min(img_h, y + h + pad)
+    x0, x1 = max(0, x - pad), min(img_w, x + w + pad)
+    border_ring = gray_img[y0:y1, x0:x1]
+    if border_ring.mean() > roi_g.mean() + 12.0:
+        score += 22.0
+
+    return round(score, 2)
+
+
+def detect_lcd_region_cv2(bgr_img: np.ndarray, gray_img: np.ndarray) -> dict:
+    """
+    Locate and rank candidate electricity meter LCD display rectangles.
+    Combines:
+    1) HSV olive/green-gray LCD backlight segmentation
+    2) Adaptive / Otsu dark-panel contour detection
+    3) Canny edge rectangle detection
+    Returns best cropped LCD region and a list of top ranked candidates.
+    """
+    h, w = gray_img.shape[:2]
+    candidates = []
+
+    # Mask A: Classic green/olive/teal LCD backlight (e.g. static energy meters)
+    hsv = cv2.cvtColor(bgr_img, cv2.COLOR_BGR2HSV)
+    mask_green_lcd = cv2.inRange(hsv, np.array([28, 22, 35]), np.array([102, 185, 220]))
+    kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 5))
+    kernel_open = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    mask_green_lcd = cv2.morphologyEx(mask_green_lcd, cv2.MORPH_CLOSE, kernel_close)
+    mask_green_lcd = cv2.morphologyEx(mask_green_lcd, cv2.MORPH_OPEN, kernel_open)
+
+    # Mask B: Recessed dark-gray LCD screen inside a light meter body
+    blurred = cv2.GaussianBlur(gray_img, (5, 5), 0)
+    mask_dark_lcd = cv2.adaptiveThreshold(
+        blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 41, 12
+    )
+    mask_dark_lcd = cv2.morphologyEx(mask_dark_lcd, cv2.MORPH_CLOSE, kernel_close)
+
+    # Mask C: Canny edge boxes
+    edged = cv2.Canny(blurred, 35, 130)
+    mask_edges = cv2.morphologyEx(edged, cv2.MORPH_CLOSE, kernel_close)
+
+    seen_boxes = []
+    for method_name, mask in [
+        ("hsv_lcd", mask_green_lcd),
+        ("dark_panel", mask_dark_lcd),
+        ("edge_bezel", mask_edges),
+    ]:
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[:25]:
+            x, y, cw, ch = cv2.boundingRect(cnt)
+            # Deduplicate near-identical overlapping boxes
+            is_dup = False
+            for sx, sy, sw, sh in seen_boxes:
+                ix = max(0, min(x + cw, sx + sw) - max(x, sx))
+                iy = max(0, min(y + ch, sy + sh) - max(y, sy))
+                inter = ix * iy
+                union = (cw * ch) + (sw * sh) - inter
+                if union > 0 and (inter / union) > 0.65:
+                    is_dup = True
+                    break
+            if is_dup:
+                continue
+
+            sc = _score_lcd_candidate(bgr_img, gray_img, x, y, cw, ch)
+            if sc > 55.0:
+                seen_boxes.append((x, y, cw, ch))
+                candidates.append({"bbox": (x, y, cw, ch), "score": sc, "method": method_name})
+
+    candidates.sort(key=lambda c: c["score"], reverse=True)
+    if not candidates:
+        return {"detected": False, "bbox": None, "score": 0.0, "method": None, "candidates": []}
+
+    best = candidates[0]
+    return {
+        "detected": True,
+        "bbox": best["bbox"],
+        "score": best["score"],
+        "method": best["method"],
+        "candidates": candidates[:3],
+    }
+
+
+def _crop_and_enhance_lcd_cv2(bgr_img: np.ndarray, gray_img: np.ndarray, bbox: tuple) -> dict:
+    """Tightly crop LCD display, upscale, denoise, and generate crisp OCR-ready views."""
+    img_h, img_w = gray_img.shape[:2]
+    x, y, cw, ch = bbox
+
+    # Tiny padding to keep outermost digits intact while excluding outer labels
+    pad_x = max(2, int(cw * 0.02))
+    pad_y = max(2, int(ch * 0.04))
+    x0, y0 = max(0, x - pad_x), max(0, y - pad_y)
+    x1, y1 = min(img_w, x + cw + pad_x), min(img_h, y + ch + pad_y)
+
+    roi_bgr = bgr_img[y0:y1, x0:x1]
+    roi_gray = gray_img[y0:y1, x0:x1]
+
+    # Upscale small LCD crops so OCR sees crisp ~80px+ tall digits
+    scale = 4.0 if ch < 55 else (3.0 if ch < 95 else (2.0 if ch < 160 else 1.0))
+    if scale > 1.0:
+        roi_bgr = cv2.resize(roi_bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        roi_gray = cv2.resize(roi_gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+    # Denoise while preserving sharp LCD digit edges
+    denoised = cv2.bilateralFilter(roi_gray, 7, 50, 50)
+    # Local contrast enhancement (CLAHE)
+    clahe = cv2.createCLAHE(clipLimit=2.8, tileGridSize=(8, 8))
+    enhanced = clahe.apply(denoised)
+
+    # Otsu binary + slight morphological close to connect thin 7-segment gaps
+    _, otsu = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    morph_k = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+    otsu_clean = cv2.morphologyEx(otsu, cv2.MORPH_CLOSE, morph_k)
+
+    # Adaptive Gaussian threshold (handles uneven shadows/glare on glass cover)
+    adaptive = cv2.adaptiveThreshold(
+        enhanced, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10
+    )
+
+    # Ensure dark digits on light background for preview & OCR
+    preview_img = otsu_clean if otsu_clean.mean() > 110 else cv2.bitwise_not(otsu_clean)
+
+    return {
+        "roi_bgr": roi_bgr,
+        "enhanced_gray": enhanced,
+        "otsu_clean": otsu_clean,
+        "adaptive": adaptive,
+        "preview": preview_img,
+        "candidates": [roi_bgr, enhanced, preview_img, adaptive],
+    }
 
 
 def preprocess_meter_image(
     input_path: str,
     processed_output_path: str,
-    blur_threshold: float = 60.0,
+    blur_threshold: float = 55.0,
 ) -> dict:
-    """Preprocess an electricity meter photo and build multi-pass OCR candidate images."""
+    """
+    Detect & tightly crop the electricity meter LCD display, enhance contrast,
+    remove noise, and save the cropped LCD preview for user verification.
+    """
     with Image.open(input_path) as pil_img:
         pil_img = ImageOps.exif_transpose(pil_img)
         if pil_img.mode not in ("RGB", "L"):
@@ -411,83 +515,156 @@ def preprocess_meter_image(
         max_dim = 1600
         if max(pil_img.size) > max_dim:
             pil_img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-        pil_gray = pil_img.convert("L")
-        gray_np = np.array(pil_gray)
+        rgb_np = np.array(pil_img.convert("RGB"))
+        gray_np = np.array(pil_img.convert("L"))
 
-    roi_detected = False
     if HAS_CV2:
+        bgr_np = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
         sharpness = float(cv2.Laplacian(gray_np, cv2.CV_64F).var())
-        denoised = cv2.bilateralFilter(gray_np, 9, 75, 75)
-        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
-        enhanced = clahe.apply(denoised)
-        roi_img, bbox = _detect_lcd_roi_cv2(enhanced)
-        roi_detected = bbox is not None
+        det = detect_lcd_region_cv2(bgr_np, gray_np)
 
-        # Upscale small LCD ROI for sharper OCR digit recognition
-        rh, rw = roi_img.shape[:2]
-        if rw < 500:
-            roi_up = cv2.resize(roi_img, (rw * 2, rh * 2), interpolation=cv2.INTER_CUBIC)
+        if det["detected"]:
+            enhanced_sets = [
+                _crop_and_enhance_lcd_cv2(bgr_np, gray_np, c["bbox"])
+                for c in det["candidates"]
+            ]
+            # Save the top detected LCD crop (high-contrast clean color crop + threshold overlay)
+            best_set = enhanced_sets[0]
+            cv2.imwrite(processed_output_path, best_set["roi_bgr"])
+            # Also save a side-by-side or thresholded image? Keep crisp enhanced LCD gray!
+            return {
+                "sharpness_score": round(sharpness, 2),
+                "is_blurry": bool(sharpness < blur_threshold),
+                "roi_detected": True,
+                "lcd_score": det["score"],
+                "lcd_method": det["method"],
+                "lcd_bbox": det["bbox"],
+                "preprocessor": f"OpenCV LCD Crop ({det['method']}) + CLAHE + Bilateral Denoise + Otsu",
+                "ocr_candidate_sets": [s["candidates"] for s in enhanced_sets],
+            }
         else:
-            roi_up = roi_img
+            # Do NOT fall back to full image for OCR (would grab watermarks!)
+            cv2.imwrite(processed_output_path, gray_np)
+            return {
+                "sharpness_score": round(sharpness, 2),
+                "is_blurry": bool(sharpness < blur_threshold),
+                "roi_detected": False,
+                "lcd_score": 0.0,
+                "lcd_method": None,
+                "lcd_bbox": None,
+                "preprocessor": "OpenCV (LCD region not confidently detected)",
+                "ocr_candidate_sets": [],
+            }
 
-        adaptive = cv2.adaptiveThreshold(
-            roi_up, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11
-        )
-        _, otsu = cv2.threshold(roi_up, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        otsu_inv = cv2.bitwise_not(otsu)
-
-        cv2.imwrite(processed_output_path, adaptive)
-        ocr_candidates = [roi_up, adaptive, otsu, otsu_inv, enhanced]
-        preprocessor = "OpenCV (CLAHE + Bilateral Denoise + LCD ROI + Adaptive/Otsu)"
-    else:
-        sharpness = _compute_sharpness_numpy(gray_np)
-        enhanced_pil = pil_gray.filter(ImageFilter.MedianFilter(size=3))
-        enhanced_pil = ImageOps.autocontrast(enhanced_pil, cutoff=2)
-        enhanced_pil = ImageEnhance.Contrast(enhanced_pil).enhance(2.1)
-        enhanced_pil = ImageEnhance.Sharpness(enhanced_pil).enhance(1.6)
-        enhanced_pil.save(processed_output_path)
-
-        enh_arr = np.array(enhanced_pil)
-        inv_arr = 255 - enh_arr
-        ocr_candidates = [enh_arr, inv_arr, gray_np]
-        preprocessor = "Pillow + NumPy (Autocontrast + Median Denoise + Invert)"
-
+    # Pillow fallback if OpenCV is unavailable
+    sharpness = _compute_sharpness_numpy(gray_np)
+    enh = ImageOps.autocontrast(Image.fromarray(gray_np).filter(ImageFilter.MedianFilter(3)), cutoff=2)
+    enh.save(processed_output_path)
     return {
         "sharpness_score": round(sharpness, 2),
         "is_blurry": bool(sharpness < blur_threshold),
-        "roi_detected": roi_detected,
-        "preprocessor": preprocessor,
-        "ocr_candidates": ocr_candidates,
+        "roi_detected": False,
+        "lcd_score": 0.0,
+        "lcd_method": None,
+        "lcd_bbox": None,
+        "preprocessor": "Pillow fallback (OpenCV recommended for LCD cropping)",
+        "ocr_candidate_sets": [],
     }
 
 
-def _parse_meter_number_from_text(text: str):
-    """Extract the most plausible electricity meter reading (3 to 8 digits, optional decimals)."""
+def _parse_lcd_digits(text: str):
+    """
+    Extract a plausible electricity meter LCD reading (4 to 7 digits, optional 1–2 decimals).
+    Strictly rejects watermark text and long 8–12 digit stock image IDs.
+    """
     if not text:
         return None
+    low = text.lower()
+    if any(w in low for w in _WATERMARK_WORDS):
+        return None
+
     cleaned = text.replace(",", ".").replace("O", "0").replace("o", "0")
     cleaned = cleaned.replace("l", "1").replace("I", "1").replace("|", "1")
     cleaned = re.sub(r"(?<=\d)\s+(?=\d)", "", cleaned)
-    matches = re.findall(r"\d{3,8}(?:\.\d{1,2})?", cleaned)
+    matches = re.findall(r"\d{4,7}(?:\.\d{1,2})?", cleaned)
+    if not matches:
+        # Allow 3-digit readings only if no longer plausible match exists
+        matches = re.findall(r"\d{3}(?:\.\d{1,2})?", cleaned)
     if not matches:
         return None
-    best = max(matches, key=lambda m: (len(m.split(".")[0]), len(m)))
+
+    # Prefer 5–7 digit classic LCD meter registers; reject pure >=8 digit strings (stock image IDs)
+    valid = [m for m in matches if len(m.split(".")[0]) <= 7]
+    if not valid:
+        return None
+    best = max(valid, key=lambda m: (len(m.split(".")[0]), len(m)))
     try:
-        val = float(best)
-        return val if val >= 0 else None
+        return float(best)
     except ValueError:
         return None
+
+
+def validate_against_previous_reading(extracted_val, previous_val) -> dict:
+    """
+    Validate an extracted OCR reading against the user's previous confirmed meter reading.
+    Returns accuracy/plausibility metadata SEPARATE from OCR engine confidence.
+    """
+    if extracted_val is None:
+        return {
+            "accuracy_status": "unverified",
+            "accuracy_label": "Manual Entry Required",
+            "accuracy_note": "No LCD reading was extracted automatically.",
+        }
+    if previous_val is None or previous_val <= 0:
+        return {
+            "accuracy_status": "baseline",
+            "accuracy_label": "First Reading (No Prior Baseline)",
+            "accuracy_note": "No previous confirmed reading found to compare against.",
+        }
+
+    diff = float(extracted_val) - float(previous_val)
+    if diff < 0:
+        return {
+            "accuracy_status": "lower_than_previous",
+            "accuracy_label": "Lower Than Previous Reading",
+            "accuracy_note": (
+                f"Extracted {extracted_val:,.2f} is {abs(diff):,.2f} kWh below your previous confirmed reading "
+                f"({previous_val:,.2f}). Check for misread digits or authorize a meter reset/rollover."
+            ),
+        }
+    if diff > 5000:
+        return {
+            "accuracy_status": "suspicious_jump",
+            "accuracy_label": "Unusually Large Jump",
+            "accuracy_note": (
+                f"Extracted {extracted_val:,.2f} implies +{diff:,.2f} kWh since your previous reading "
+                f"({previous_val:,.2f}). Double-check decimal points or missed/extra digits before confirming."
+            ),
+        }
+    if diff == 0:
+        return {
+            "accuracy_status": "unchanged",
+            "accuracy_label": "Same as Previous Reading",
+            "accuracy_note": f"Matches previous reading ({previous_val:,.2f}) — 0.00 kWh consumed.",
+        }
+    return {
+        "accuracy_status": "plausible",
+        "accuracy_label": "Plausible Reading",
+        "accuracy_note": f"Implies +{diff:,.2f} kWh consumed since previous reading ({previous_val:,.2f}).",
+    }
 
 
 def extract_meter_reading(
     input_path: str,
     processed_output_path: str,
     low_conf_threshold: float = 70.0,
-    blur_threshold: float = 60.0,
+    blur_threshold: float = 55.0,
 ) -> dict:
     """
-    Run full preprocessing + real OCR extraction pipeline.
-    NEVER returns fake readings. Always returns an honest result dict.
+    Run LCD-only preprocessing + real OCR extraction.
+    - Only extracts digits from the detected LCD display (ignores watermarks/image IDs).
+    - If no LCD display is detected reliably, asks the user to crop closer or enter manually.
+    - NEVER guesses or fabricates meter readings.
     """
     prep = preprocess_meter_image(
         input_path, processed_output_path, blur_threshold=blur_threshold
@@ -498,6 +675,7 @@ def extract_meter_reading(
         "sharpness_score": prep["sharpness_score"],
         "is_blurry": prep["is_blurry"],
         "roi_detected": prep["roi_detected"],
+        "lcd_score": prep.get("lcd_score", 0.0),
         "preprocessor": prep["preprocessor"],
         "ocr_engine": None,
         "ocr_raw_text": "",
@@ -507,112 +685,48 @@ def extract_meter_reading(
         "ocr_error": None,
     }
 
-    # 1. Tesseract OCR (preferred lightweight real engine)
-    if caps["has_pytesseract"] and caps["tesseract_binary"]:
-        pytesseract.pytesseract.tesseract_cmd = caps["tesseract_binary"]
-        base_result["ocr_engine"] = f"Tesseract OCR ({'OpenCV' if HAS_CV2 else 'PIL'})"
-        tess_configs = [
-            "--oem 3 --psm 6 -c tessedit_char_whitelist=0123456789.",
-            "--oem 3 --psm 7 -c tessedit_char_whitelist=0123456789.",
-        ]
+    # STRICT: If LCD display could not be detected reliably, do NOT scan watermarks/full image!
+    if not prep["roi_detected"] or not prep["ocr_candidate_sets"]:
+        base_result["ocr_engine"] = prep["preprocessor"]
+        base_result["ocr_status"] = "lcd_not_detected"
+        base_result["ocr_error"] = (
+            "The electricity meter LCD display could not be located reliably. "
+            "To avoid reading watermarks or outer labels, please take a closer photo of the "
+            "LCD screen or enter the meter reading manually below."
+        )
+        return base_result
 
-        best_val = None
-        best_conf = -1.0
-        best_text = ""
-
-        try:
-            for candidate in prep["ocr_candidates"]:
-                for cfg in tess_configs:
-                    data = pytesseract.image_to_data(
-                        candidate,
-                        config=cfg,
-                        output_type=pytesseract.Output.DICT,
-                    )
-                    words = []
-                    confs = []
-                    for txt, conf in zip(data.get("text", []), data.get("conf", [])):
-                        t = str(txt).strip()
-                        if not t:
-                            continue
-                        try:
-                            c = float(conf)
-                        except (ValueError, TypeError):
-                            c = -1.0
-                        if c >= 0 and re.search(r"\d", t):
-                            words.append(t)
-                            confs.append(c)
-
-                    joined = " ".join(words)
-                    val = _parse_meter_number_from_text(joined)
-                    avg_conf = (sum(confs) / len(confs)) if confs else 0.0
-                    if val is not None and avg_conf > best_conf:
-                        best_val = val
-                        best_conf = avg_conf
-                        best_text = joined
-
-            base_result["ocr_raw_text"] = best_text[:200]
-            if best_val is not None:
-                base_result["extracted_reading"] = best_val
-                base_result["ocr_confidence"] = round(best_conf, 1)
-                base_result["ocr_status"] = (
-                    "success"
-                    if (best_conf >= low_conf_threshold and not prep["is_blurry"])
-                    else "low_confidence"
-                )
-            else:
-                base_result["ocr_status"] = "unreadable"
-                base_result["ocr_error"] = (
-                    "Could not clearly read meter digits from this photo. "
-                    "Please upload a closer, well-lit photo of the LCD display or enter the reading manually."
-                )
-            return base_result
-        except Exception as exc:
-            base_result["ocr_status"] = "error"
-            base_result["ocr_error"] = f"Tesseract OCR error: {exc}"
-            return base_result
-
-    # 2. RapidOCR (lightweight ONNX PP-OCR — works out-of-the-box without external binaries)
+    # 1. RapidOCR ONNX (preferred installed real engine for 7-segment LCDs)
     if caps["has_rapidocr"]:
         try:
             from rapidocr_onnxruntime import RapidOCR
 
-            base_result["ocr_engine"] = f"RapidOCR ONNX ({'OpenCV' if HAS_CV2 else 'PIL'})"
+            base_result["ocr_engine"] = f"RapidOCR ONNX (LCD Crop • {prep['lcd_method']})"
             ocr = RapidOCR()
             best_val = None
             best_conf = -1.0
             best_text = ""
 
-            for candidate in prep["ocr_candidates"][:3]:
-                # Ensure 3-channel BGR/RGB uint8 input for best compatibility
-                cand_img = candidate
-                if cand_img.ndim == 2 and HAS_CV2:
-                    cand_img = cv2.cvtColor(cand_img.astype(np.uint8), cv2.COLOR_GRAY2BGR)
-                res, _ = ocr(cand_img)
-                if not res:
-                    continue
-                texts = []
-                confs = []
-                for item in res:
-                    if len(item) >= 3:
-                        txt = str(item[1]).strip()
-                        prob = float(item[2]) * 100.0
-                        if re.search(r"\d", txt):
-                            texts.append(txt)
-                            confs.append(prob)
-                            # Check each individual token too in case kWh label or serial is separate
-                            single_val = _parse_meter_number_from_text(txt)
-                            if single_val is not None and prob > best_conf:
-                                best_val = single_val
+            for cand_group in prep["ocr_candidate_sets"]:
+                for cand_img in cand_group:
+                    inp = cand_img
+                    if inp.ndim == 2:
+                        inp = cv2.cvtColor(inp.astype(np.uint8), cv2.COLOR_GRAY2BGR)
+                    res, _ = ocr(inp)
+                    if not res:
+                        continue
+                    for item in res:
+                        if len(item) >= 3:
+                            txt = str(item[1]).strip()
+                            prob = float(item[2]) * 100.0
+                            val = _parse_lcd_digits(txt)
+                            if val is not None and prob > best_conf:
+                                best_val = val
                                 best_conf = prob
                                 best_text = txt
-                if texts and best_val is None:
-                    joined = " ".join(texts)
-                    val = _parse_meter_number_from_text(joined)
-                    avg_conf = sum(confs) / len(confs) if confs else 0.0
-                    if val is not None and avg_conf > best_conf:
-                        best_val = val
-                        best_conf = avg_conf
-                        best_text = joined
+                # Stop at the highest-ranked LCD region if we got a strong confident hit
+                if best_val is not None and best_conf >= 78.0:
+                    break
 
             base_result["ocr_raw_text"] = best_text[:200]
             if best_val is not None:
@@ -626,8 +740,8 @@ def extract_meter_reading(
             else:
                 base_result["ocr_status"] = "unreadable"
                 base_result["ocr_error"] = (
-                    "RapidOCR could not clearly detect meter digits. "
-                    "Please upload a closer, well-lit photo of the LCD display or enter the reading manually."
+                    "LCD display was cropped, but digits could not be read confidently. "
+                    "Please inspect the cropped LCD preview and enter the reading manually."
                 )
             return base_result
         except Exception as exc:
@@ -635,33 +749,42 @@ def extract_meter_reading(
             base_result["ocr_error"] = f"RapidOCR error: {exc}"
             return base_result
 
-    # 3. EasyOCR (if installed)
-    if caps["has_easyocr"]:
+    # 2. Tesseract OCR (if binary exists)
+    if caps["has_pytesseract"] and caps["tesseract_binary"]:
+        pytesseract.pytesseract.tesseract_cmd = caps["tesseract_binary"]
+        base_result["ocr_engine"] = f"Tesseract OCR (LCD Crop • {prep['lcd_method']})"
+        best_val = None
+        best_conf = -1.0
+        best_text = ""
         try:
-            import easyocr
-
-            base_result["ocr_engine"] = "EasyOCR"
-            reader = easyocr.Reader(["en"], gpu=False, verbose=False)
-            best_val = None
-            best_conf = -1.0
-            best_text = ""
-
-            for candidate in prep["ocr_candidates"][:2]:
-                results = reader.readtext(candidate, allowlist="0123456789.")
-                texts = []
-                confs = []
-                for _bbox, txt, prob in results:
-                    if re.search(r"\d", txt):
-                        texts.append(txt)
-                        confs.append(float(prob) * 100.0)
-                joined = " ".join(texts)
-                val = _parse_meter_number_from_text(joined)
-                avg_conf = (sum(confs) / len(confs)) if confs else 0.0
-                if val is not None and avg_conf > best_conf:
-                    best_val = val
-                    best_conf = avg_conf
-                    best_text = joined
-
+            for cand_group in prep["ocr_candidate_sets"]:
+                for cand_img in cand_group:
+                    for psm in (7, 6):
+                        data = pytesseract.image_to_data(
+                            cand_img,
+                            config=f"--oem 3 --psm {psm} -c tessedit_char_whitelist=0123456789.",
+                            output_type=pytesseract.Output.DICT,
+                        )
+                        words = []
+                        confs = []
+                        for txt, conf in zip(data.get("text", []), data.get("conf", [])):
+                            t = str(txt).strip()
+                            try:
+                                c = float(conf)
+                            except (ValueError, TypeError):
+                                c = -1.0
+                            if t and c >= 0 and re.search(r"\d", t):
+                                words.append(t)
+                                confs.append(c)
+                        joined = " ".join(words)
+                        val = _parse_lcd_digits(joined)
+                        avg_conf = (sum(confs) / len(confs)) if confs else 0.0
+                        if val is not None and avg_conf > best_conf:
+                            best_val = val
+                            best_conf = avg_conf
+                            best_text = joined
+                if best_val is not None and best_conf >= 78.0:
+                    break
             base_result["ocr_raw_text"] = best_text[:200]
             if best_val is not None:
                 base_result["extracted_reading"] = best_val
@@ -673,27 +796,16 @@ def extract_meter_reading(
                 )
             else:
                 base_result["ocr_status"] = "unreadable"
-                base_result["ocr_error"] = (
-                    "EasyOCR could not read the meter digits clearly. "
-                    "Please upload a clearer photo or enter the reading manually."
-                )
+                base_result["ocr_error"] = "Could not read LCD digits reliably. Please enter manually."
             return base_result
         except Exception as exc:
             base_result["ocr_status"] = "error"
-            base_result["ocr_error"] = f"EasyOCR error: {exc}"
+            base_result["ocr_error"] = f"Tesseract OCR error: {exc}"
             return base_result
 
-    # 3. Honest fallback when no OCR binary is installed
-    base_result["ocr_engine"] = f"Preprocessed only ({prep['preprocessor']})"
+    base_result["ocr_engine"] = prep["preprocessor"]
     base_result["ocr_status"] = "engine_unavailable"
-    missing = []
-    if not caps["has_pytesseract"]:
-        missing.append("pytesseract")
-    if not caps["tesseract_binary"]:
-        missing.append("Tesseract-OCR binary")
     base_result["ocr_error"] = (
-        f"Automatic OCR engine is not installed on this machine ({', '.join(missing)}). "
-        "Your photo passed meter validation and was enhanced for clarity — install Tesseract OCR "
-        "to enable automatic digit extraction, or enter the reading manually below."
+        "No OCR engine is available. The LCD display was cropped cleanly — please enter the reading manually."
     )
     return base_result

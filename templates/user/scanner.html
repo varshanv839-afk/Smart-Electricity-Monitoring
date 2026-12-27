@@ -110,13 +110,36 @@
                 </div>
             </div>
 
-            <!-- OCR Metrics Strip -->
-            <div class="d-flex flex-wrap gap-3 small mb-3 p-2 px-3 rounded-3 bg-light">
-                <span><strong>Detected:</strong> {{ "%.2f"|format(active_scan.extracted_reading) if active_scan.extracted_reading is not none else "Not detected" }}</span>
-                <span><strong>Confidence:</strong> {{ "%.1f%%"|format(active_scan.ocr_confidence) if active_scan.ocr_confidence is not none else "N/A" }}</span>
-                <span><strong>Sharpness:</strong> {{ "%.1f"|format(active_scan.sharpness_score) if active_scan.sharpness_score is not none else "N/A" }}
-                    {% if active_scan.is_blurry %}<span class="badge badge-soft-amber ms-1">Blurry</span>{% endif %}
-                </span>
+            <!-- OCR Confidence vs Reading Accuracy (Displayed Separately!) -->
+            <div class="row g-2 small mb-3">
+                <div class="col-md-4">
+                    <div class="p-2 px-3 rounded-3 bg-light border h-100">
+                        <div class="text-muted fw-semibold">LCD Extracted Value</div>
+                        <div class="fs-6 fw-bold text-primary">
+                            {{ "%.2f"|format(active_scan.extracted_reading) if active_scan.extracted_reading is not none else "Manual needed" }}
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="p-2 px-3 rounded-3 bg-light border h-100">
+                        <div class="text-muted fw-semibold">OCR Engine Confidence</div>
+                        <div class="fs-6 fw-bold {% if active_scan.ocr_confidence is not none and active_scan.ocr_confidence >= 70 %}text-success{% else %}text-warning{% endif %}">
+                            {{ "%.1f%%"|format(active_scan.ocr_confidence) if active_scan.ocr_confidence is not none else "N/A" }}
+                        </div>
+                        <div class="text-muted" style="font-size:0.72rem;">Sharpness: {{ "%.1f"|format(active_scan.sharpness_score) if active_scan.sharpness_score is not none else "N/A" }}{% if active_scan.is_blurry %} (Blurry){% endif %}</div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="p-2 px-3 rounded-3 bg-light border h-100">
+                        <div class="text-muted fw-semibold">Reading Accuracy Check</div>
+                        {% if accuracy_check %}
+                        <div class="fw-bold {% if accuracy_check.accuracy_status == 'plausible' %}text-success{% elif accuracy_check.accuracy_status in ('lower_than_previous', 'suspicious_jump') %}text-danger{% else %}text-secondary{% endif %}">
+                            {{ accuracy_check.accuracy_label }}
+                        </div>
+                        <div class="text-muted" style="font-size:0.72rem;">{{ accuracy_check.accuracy_note }}</div>
+                        {% endif %}
+                    </div>
+                </div>
             </div>
 
             {% if active_scan.ocr_error %}
