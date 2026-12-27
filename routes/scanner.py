@@ -515,8 +515,18 @@ def admin_review_scan(scan_id: int):
         scan.was_manually_corrected = True
         if scan.reading:
             r = scan.reading
+            prev_units = float(r.units_consumed)
+            prev_curr = float(old_val if old_val is not None else r.current_reading)
             r.current_reading = new_val
-            r.units_consumed = round(max(0.0, new_val - r.previous_reading), 2)
+            if scan.is_rollover and new_val < r.previous_reading:
+                # Preserve the original rollover register ceiling without altering DB schema
+                if prev_curr < r.previous_reading and prev_units > 0:
+                    rmax = prev_units + r.previous_reading - prev_curr
+                else:
+                    rmax = max(99999.0, float(r.previous_reading))
+                r.units_consumed = round((rmax - r.previous_reading) + new_val, 2)
+            else:
+                r.units_consumed = round(max(0.0, new_val - r.previous_reading), 2)
             calc = calculate_bill(r.units_consumed)
             if r.bill:
                 r.bill.units_consumed = calc["units_consumed"]
