@@ -32,6 +32,7 @@ from utils.billing import (
     default_due_date,
     generate_bill_number,
     get_active_slabs,
+    is_opening_reading,
     month_name,
 )
 from utils.forecasting import compute_historical_insights, forecast_next_months
@@ -73,20 +74,24 @@ def dashboard():
     notif_items, unread_count = get_user_notifications(user.id)
     suggestions = generate_saving_suggestions(user, readings, bills)
 
-    total_units = round(sum(r.units_consumed for r in readings), 2)
+    # Exclude unbilled opening readings (0 kWh baseline) from consumption totals,
+    # averages, comparisons, and budget calculations.
+    billable_readings = [r for r in readings if not is_opening_reading(r)]
+
+    total_units = round(sum(r.units_consumed for r in billable_readings), 2)
     total_billed = round(sum(b.total_amount for b in bills), 2)
-    avg_units = round(total_units / len(readings), 1) if readings else 0.0
+    avg_units = round(total_units / len(billable_readings), 1) if billable_readings else 0.0
     avg_bill = round(total_billed / len(bills), 2) if bills else 0.0
 
-    latest_reading = readings[0] if readings else None
+    latest_reading = billable_readings[0] if billable_readings else None
     latest_bill = bills[0] if bills else None
 
     mom_change_pct = None
-    if len(readings) >= 2 and readings[1].units_consumed > 0:
+    if len(billable_readings) >= 2 and billable_readings[1].units_consumed > 0:
         mom_change_pct = round(
             (
-                (readings[0].units_consumed - readings[1].units_consumed)
-                / readings[1].units_consumed
+                (billable_readings[0].units_consumed - billable_readings[1].units_consumed)
+                / billable_readings[1].units_consumed
             )
             * 100.0,
             1,
@@ -120,11 +125,11 @@ def dashboard():
     monthly_savings_kwh = 0.0
     monthly_savings_inr = 0.0
     if latest_reading and latest_bill:
-        if len(readings) >= 2 and readings[1].units_consumed > latest_reading.units_consumed:
+        if len(billable_readings) >= 2 and billable_readings[1].units_consumed > latest_reading.units_consumed:
             monthly_savings_kwh = round(
-                readings[1].units_consumed - latest_reading.units_consumed, 1
+                billable_readings[1].units_consumed - latest_reading.units_consumed, 1
             )
-            prev_bill_amt = readings[1].bill.total_amount if readings[1].bill else latest_bill.total_amount
+            prev_bill_amt = billable_readings[1].bill.total_amount if billable_readings[1].bill else latest_bill.total_amount
             monthly_savings_inr = round(max(0.0, prev_bill_amt - latest_bill.total_amount), 2)
         else:
             # 10% realistic efficiency savings benchmark using configured Indian slabs
@@ -135,7 +140,7 @@ def dashboard():
 
     dataset_client_count = DatasetClient.query.count()
     default_client = DatasetClient.query.order_by(DatasetClient.client_code.asc()).first()
-    anomaly = analyze_user_abnormal_consumption(user, readings=readings)
+    anomaly = analyze_user_abnormal_consumption(user, readings=billable_readings)
 
     return render_template(
         "user/dashboard.html",
@@ -158,7 +163,7 @@ def dashboard():
         high_alerts=high_alerts,
         unread_count=unread_count,
         top_suggestions=suggestions[:3],
-        total_months=len(readings),
+        total_months=len(billable_readings),
         dataset_client_count=dataset_client_count,
         default_client=default_client,
         anomaly=anomaly,
@@ -228,14 +233,16 @@ def readings():
                 "Current meter reading must be greater than or equal to the previous reading."
             )
 
-        # Prevent duplicate billing periods for this user
+        # Allow updating an existing unbilled opening reading in the same billing month;
+        # reject duplicate billable readings.
+        duplicate = None
         if not errors:
             duplicate = MeterReading.query.filter_by(
                 user_id=user.id,
                 billing_year=billing_year,
                 billing_month=billing_month,
             ).first()
-            if duplicate:
+            if duplicate and not is_opening_reading(duplicate):
                 errors.append(
                     f"A reading already exists for {month_name(billing_month)} {billing_year}. "
                     "Please edit the existing record instead of creating a duplicate billing period."
@@ -256,18 +263,30 @@ def readings():
                 form=request.form,
             )
 
-        units_consumed = round(current_reading - previous_reading, 2)
-        new_reading = MeterReading(
-            user_id=user.id,
-            billing_year=billing_year,
-            billing_month=billing_month,
-            reading_date=reading_date,
-            previous_reading=previous_reading,
-            current_reading=current_reading,
-            units_consumed=units_consumed,
-            notes=notes or None,
-        )
-        db.session.add(new_reading)
+        if duplicate and is_opening_reading(duplicate):
+            previous_reading = float(duplicate.previous_reading)
+            if current_reading < previous_reading:
+                flash("Current meter reading must be greater than or equal to the opening reading.", "danger")
+                return redirect(url_for("user.readings"))
+            units_consumed = round(current_reading - previous_reading, 2)
+            duplicate.reading_date = reading_date
+            duplicate.current_reading = current_reading
+            duplicate.units_consumed = units_consumed
+            duplicate.notes = notes or f"Updated from opening reading {previous_reading:.2f}"
+            new_reading = duplicate
+        else:
+            units_consumed = round(current_reading - previous_reading, 2)
+            new_reading = MeterReading(
+                user_id=user.id,
+                billing_year=billing_year,
+                billing_month=billing_month,
+                reading_date=reading_date,
+                previous_reading=previous_reading,
+                current_reading=current_reading,
+                units_consumed=units_consumed,
+                notes=notes or None,
+            )
+            db.session.add(new_reading)
         db.session.flush()
 
         calc = calculate_bill(units_consumed, slabs=slabs)
@@ -478,7 +497,7 @@ def export_history():
 @login_required
 def analytics():
     user = get_current_user()
-    readings = _get_user_readings(user.id)
+    readings = [r for r in _get_user_readings(user.id) if not is_opening_reading(r)]
     bills = _get_user_bills(user.id)
 
     peak_reading = max(readings, key=lambda r: r.units_consumed) if readings else None
@@ -507,7 +526,9 @@ def analytics():
 @login_required
 def chart_data():
     user = get_current_user()
-    readings = list(reversed(_get_user_readings(user.id)))  # Chronological order
+    readings = [
+        r for r in reversed(_get_user_readings(user.id)) if not is_opening_reading(r)
+    ]  # Chronological order, excluding unbilled opening readings
 
     labels = [r.short_period_label for r in readings]
     units = [round(r.units_consumed, 2) for r in readings]

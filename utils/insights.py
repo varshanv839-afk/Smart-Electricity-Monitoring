@@ -23,12 +23,16 @@ def analyze_user_abnormal_consumption(
     """
     import math
 
+    from utils.billing import is_opening_reading
+
     if readings is None:
         readings = (
             MeterReading.query.filter_by(user_id=user.id)
             .order_by(MeterReading.billing_year.desc(), MeterReading.billing_month.desc())
             .all()
         )
+    # Exclude unbilled opening readings (0 kWh baseline) from anomaly baseline & target
+    readings = [r for r in readings if not is_opening_reading(r)]
 
     if not readings:
         return {

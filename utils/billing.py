@@ -169,3 +169,20 @@ def validate_slab_range(min_units: float, max_units, exclude_id=None):
 
 def month_name(month: int) -> str:
     return datetime(2026, month, 1).strftime("%B")
+
+
+def is_opening_reading(reading) -> bool:
+    """
+    Return True when a MeterReading represents a zero-consumption, unbilled
+    opening/initial cumulative meter reading (e.g., 507106 -> 507106, 0 kWh, no bill).
+    Such readings must never be counted as monthly electricity consumption and
+    may be updated in-place when the first subsequent reading arrives in the
+    same billing month (preserving the unique (user_id, year, month) constraint).
+    """
+    if reading is None:
+        return False
+    return (
+        reading.bill is None
+        and float(reading.units_consumed) == 0.0
+        and float(reading.previous_reading) == float(reading.current_reading)
+    )

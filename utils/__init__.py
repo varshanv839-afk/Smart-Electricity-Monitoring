@@ -3,6 +3,7 @@ from .billing import (
     calculate_bill,
     generate_bill_number,
     get_active_slabs,
+    is_opening_reading,
     validate_slab_range,
 )
 from .dataset_loader import (

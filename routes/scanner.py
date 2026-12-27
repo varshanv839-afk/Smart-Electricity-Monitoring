@@ -40,6 +40,7 @@ from utils.billing import (
     default_due_date,
     generate_bill_number,
     get_active_slabs,
+    is_opening_reading,
     month_name,
 )
 from utils.insights import evaluate_and_create_alerts
@@ -291,22 +292,29 @@ def confirm_scan(scan_id: int):
     rollover_max_raw = request.form.get("rollover_max", "99999").strip()
     notes = request.form.get("notes", "").strip()
 
+    prev_record = _get_latest_confirmed_reading(user.id)
+    is_initial_reading = prev_record is None
+
     errors = []
     try:
         confirmed_val = float(reading_val_raw)
-        if confirmed_val < 0:
+        if confirmed_val < 0 or confirmed_val != confirmed_val:  # reject negative & NaN
             errors.append("Confirmed meter reading cannot be negative.")
     except ValueError:
         errors.append("Please enter a valid numeric meter reading.")
         confirmed_val = 0.0
 
-    try:
-        previous_val = float(prev_val_raw)
-        if previous_val < 0:
-            errors.append("Previous meter reading cannot be negative.")
-    except ValueError:
-        errors.append("Previous reading must be a valid number.")
-        previous_val = 0.0
+    if is_initial_reading:
+        # For a brand-new user with no prior reading, the confirmed OCR value IS the opening reading.
+        previous_val = confirmed_val
+    else:
+        try:
+            previous_val = float(prev_val_raw)
+            if previous_val < 0 or previous_val != previous_val:
+                errors.append("Previous meter reading cannot be negative.")
+        except ValueError:
+            errors.append("Previous reading must be a valid number.")
+            previous_val = 0.0
 
     try:
         reading_date = datetime.strptime(reading_date_raw, "%Y-%m-%d").date()
@@ -325,19 +333,25 @@ def confirm_scan(scan_id: int):
         errors.append("Invalid billing month or year.")
         billing_year, billing_month = reading_date.year, reading_date.month
 
+    dup = None
     if not errors:
         dup = MeterReading.query.filter_by(
             user_id=user.id,
             billing_year=billing_year,
             billing_month=billing_month,
         ).first()
-        if dup:
-            errors.append(
-                f"A reading already exists for {month_name(billing_month)} {billing_year}. "
-                "Duplicate billing periods are not allowed."
-            )
 
-    if not errors and confirmed_val < previous_val and not is_rollover:
+        if dup:
+            if not is_opening_reading(dup):
+                errors.append(
+                    f"A billable reading already exists for {month_name(billing_month)} {billing_year}. "
+                    "Duplicate bills are not allowed."
+                )
+            else:
+                # Always anchor same-month subsequent reading to the stored opening reading
+                previous_val = float(dup.previous_reading)
+
+    if not errors and not is_initial_reading and confirmed_val < previous_val and not is_rollover:
         errors.append(
             "Current reading is lower than the previous reading (negative consumption). "
             "If your meter was replaced or rolled over, check 'Authorized Meter Reset / Rollover'."
@@ -348,7 +362,55 @@ def confirm_scan(scan_id: int):
             flash(err, "danger")
         return redirect(url_for("scanner.scanner", scan_id=scan.id))
 
-    # Calculate consumed units (rollover-aware when explicitly authorized)
+    was_corrected = (
+        scan.extracted_reading is None
+        or abs(confirmed_val - float(scan.extracted_reading)) > 0.001
+    )
+
+    # ---- CASE 1: Initial / Opening Meter Reading (no bill, no alert) ----
+    if is_initial_reading:
+        note_parts = ["Initial Opening Meter Reading (Meter Photo Scanner)"]
+        if notes:
+            note_parts.append(notes)
+
+        new_reading = MeterReading(
+            user_id=user.id,
+            billing_year=billing_year,
+            billing_month=billing_month,
+            reading_date=reading_date,
+            previous_reading=confirmed_val,
+            current_reading=confirmed_val,
+            units_consumed=0.0,
+            notes=" | ".join(note_parts)[:250],
+        )
+        db.session.add(new_reading)
+        db.session.flush()
+
+        scan.reading_id = new_reading.id
+        scan.confirmed_reading = confirmed_val
+        scan.was_manually_corrected = was_corrected
+        scan.is_rollover = False
+
+        reasons = [scan.flag_reason] if scan.flag_reason else []
+        if was_corrected and scan.extracted_reading is not None:
+            reasons.append(
+                f"User corrected OCR {scan.extracted_reading:.2f} -> {confirmed_val:.2f}"
+            )
+        scan.flag_reason = "; ".join(reasons)[:250] if reasons else None
+        scan.status = (
+            "flagged"
+            if (scan.is_blurry or scan.ocr_status == "low_confidence")
+            else "confirmed"
+        )
+        db.session.commit()
+
+        flash(
+            "Initial meter reading saved successfully. Upload your next meter reading to calculate electricity consumption.",
+            "success",
+        )
+        return redirect(url_for("user.readings"))
+
+    # ---- CASE 2: Subsequent Meter Reading (calculate units, bill & alerts) ----
     if confirmed_val < previous_val and is_rollover:
         try:
             rmax = float(rollover_max_raw)
@@ -360,10 +422,7 @@ def confirm_scan(scan_id: int):
     else:
         units_consumed = round(confirmed_val - previous_val, 2)
 
-    was_corrected = (
-        scan.extracted_reading is None
-        or abs(confirmed_val - float(scan.extracted_reading)) > 0.001
-    )
+    is_unusually_high = units_consumed > 5000.0
 
     note_parts = ["Verified via Meter Photo Scanner"]
     if is_rollover:
@@ -371,17 +430,27 @@ def confirm_scan(scan_id: int):
     if notes:
         note_parts.append(notes)
 
-    new_reading = MeterReading(
-        user_id=user.id,
-        billing_year=billing_year,
-        billing_month=billing_month,
-        reading_date=reading_date,
-        previous_reading=previous_val,
-        current_reading=confirmed_val,
-        units_consumed=units_consumed,
-        notes=" | ".join(note_parts)[:250],
-    )
-    db.session.add(new_reading)
+    if dup is not None:
+        # Update the existing opening reading instead of inserting a duplicate.
+        new_reading = dup
+        new_reading.reading_date = reading_date
+        new_reading.previous_reading = previous_val
+        new_reading.current_reading = confirmed_val
+        new_reading.units_consumed = units_consumed
+        new_reading.notes = " | ".join(note_parts)[:250]
+    else:
+        new_reading = MeterReading(
+            user_id=user.id,
+            billing_year=billing_year,
+            billing_month=billing_month,
+            reading_date=reading_date,
+            previous_reading=previous_val,
+            current_reading=confirmed_val,
+            units_consumed=units_consumed,
+            notes=" | ".join(note_parts)[:250],
+        )
+        db.session.add(new_reading)
+
     db.session.flush()
 
     slabs = get_active_slabs()
@@ -403,7 +472,7 @@ def confirm_scan(scan_id: int):
     )
     db.session.add(new_bill)
 
-    # Update scan record & flag if rollover or blurry/low-confidence
+    # Update scan record & flag if rollover, unusually high, blurry or low-confidence
     scan.reading_id = new_reading.id
     scan.confirmed_reading = confirmed_val
     scan.was_manually_corrected = was_corrected
@@ -412,16 +481,27 @@ def confirm_scan(scan_id: int):
     reasons = [scan.flag_reason] if scan.flag_reason else []
     if is_rollover:
         reasons.append("Authorized meter reset/rollover — admin review recommended")
+    if is_unusually_high:
+        reasons.append(f"Unusually high consumption ({units_consumed:.2f} kWh) — admin review recommended")
     if was_corrected and scan.extracted_reading is not None:
         reasons.append(
             f"User corrected OCR {scan.extracted_reading:.2f} -> {confirmed_val:.2f}"
         )
     scan.flag_reason = "; ".join(reasons)[:250] if reasons else None
-    scan.status = "flagged" if (is_rollover or scan.is_blurry or scan.ocr_status == "low_confidence") else "confirmed"
+    scan.status = (
+        "flagged"
+        if (is_rollover or is_unusually_high or scan.is_blurry or scan.ocr_status == "low_confidence")
+        else "confirmed"
+    )
 
     db.session.commit()
     evaluate_and_create_alerts(user, new_reading, new_bill)
 
+    if is_unusually_high:
+        flash(
+            f"Warning: unusually high consumption ({units_consumed:.2f} kWh) detected and flagged for admin review.",
+            "warning",
+        )
     flash(
         f"Reading confirmed for {new_reading.period_label}! "
         f"Consumed: {units_consumed:.2f} kWh — Estimated Indian Tariff Bill: ₹{new_bill.total_amount:.2f}.",
