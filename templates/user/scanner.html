@@ -18,8 +18,8 @@
 <div class="alert border-0 shadow-sm mb-4 small d-flex align-items-center gap-2" style="background:#ecfdf5; color:#065f46;">
     <i class="bi bi-check-circle-fill fs-5"></i>
     <div>
-        <strong>AI OCR Ready:</strong> Running <code>{{ 'OpenCV' if caps.has_cv2 else 'Pillow' }}</code> preprocessing +
-        <code>{{ 'Tesseract OCR' if caps.tesseract_binary else 'EasyOCR' }}</code> real digit extraction.
+        <strong>AI OCR Ready:</strong> Running <code>{{ 'OpenCV' if caps.has_cv2 else 'Pillow' }}</code> meter validation &amp; preprocessing +
+        <code>{% if caps.tesseract_binary %}Tesseract OCR{% elif caps.has_rapidocr %}RapidOCR ONNX{% else %}EasyOCR{% endif %}</code> real digit extraction.
     </div>
 </div>
 {% endif %}

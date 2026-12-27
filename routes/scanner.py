@@ -43,7 +43,11 @@ from utils.billing import (
     month_name,
 )
 from utils.insights import evaluate_and_create_alerts
-from utils.meter_ocr import extract_meter_reading, get_ocr_capabilities
+from utils.meter_ocr import (
+    extract_meter_reading,
+    get_ocr_capabilities,
+    validate_meter_image,
+)
 
 scanner_bp = Blueprint("scanner", __name__)
 
@@ -186,7 +190,19 @@ def upload_and_scan():
         flash("Security check failed: uploaded file is not a valid image.", "danger")
         return redirect(url_for("scanner.scanner"))
 
-    # Run real preprocessing + OCR (never fabricates readings!)
+    # Validate that the photo actually depicts an electricity meter display
+    # (rejects screenshots, documents, landscapes, portraits, blank/unrelated photos)
+    validation = validate_meter_image(saved_path, original_filename=orig_name)
+    if not validation["is_valid"]:
+        if os.path.exists(saved_path):
+            os.remove(saved_path)
+        flash(
+            f"Invalid meter photo rejected: {validation['reason']}",
+            "danger",
+        )
+        return redirect(url_for("scanner.scanner"))
+
+    # Run real OpenCV preprocessing + OCR (never fabricates readings!)
     ocr_res = extract_meter_reading(
         saved_path,
         processed_path,
