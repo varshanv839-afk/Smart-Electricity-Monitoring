@@ -17,7 +17,9 @@ from .insights import (
     evaluate_and_create_alerts,
     generate_saving_suggestions,
     get_all_users_abnormal_consumption,
+    get_user_monthly_target,
     get_user_notifications,
+    sync_user_target_alerts,
 )
 from .seed import seed_database
 

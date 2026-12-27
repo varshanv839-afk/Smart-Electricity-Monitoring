@@ -39,7 +39,9 @@ from utils.insights import (
     analyze_user_abnormal_consumption,
     evaluate_and_create_alerts,
     generate_saving_suggestions,
+    get_user_monthly_target,
     get_user_notifications,
+    sync_user_target_alerts,
 )
 
 user_bp = Blueprint("user", __name__, url_prefix="/user")
@@ -97,10 +99,11 @@ def dashboard():
         except (TypeError, ValueError):
             latest_breakdown = []
 
+    monthly_target = get_user_monthly_target(user)
     budget_pct = 0.0
-    if latest_reading and user.monthly_budget_units > 0:
+    if latest_reading and monthly_target > 0:
         budget_pct = round(
-            (latest_reading.units_consumed / user.monthly_budget_units) * 100.0, 1
+            (latest_reading.units_consumed / monthly_target) * 100.0, 1
         )
 
     unpaid_total = round(
@@ -510,7 +513,7 @@ def chart_data():
     units = [round(r.units_consumed, 2) for r in readings]
     bills = [round(r.bill.total_amount, 2) if r.bill else 0.0 for r in readings]
     avg_units = round(sum(units) / len(units), 2) if units else 0.0
-    budget = [round(float(user.monthly_budget_units or Config.HIGH_USAGE_THRESHOLD_UNITS), 2)] * len(labels)
+    budget = [round(get_user_monthly_target(user), 2)] * len(labels)
 
     return jsonify(
         {
@@ -669,6 +672,7 @@ def update_budget():
 
     user.monthly_budget_units = round(budget, 1)
     db.session.commit()
+    sync_user_target_alerts(user)
     flash(f"Monthly electricity target updated to {user.monthly_budget_units:.0f} kWh.", "success")
     return redirect(request.referrer or url_for("user.dashboard"))
 

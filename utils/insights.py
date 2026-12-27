@@ -210,6 +210,65 @@ def _abnormal_period_alert_exists(user_id: int, period_label: str) -> bool:
     )
 
 
+def get_user_monthly_target(user) -> float:
+    """Single source of truth for a user's configured monthly electricity target (kWh)."""
+    if user and getattr(user, "monthly_budget_units", None) and user.monthly_budget_units > 0:
+        return float(user.monthly_budget_units)
+    return float(Config.HIGH_USAGE_THRESHOLD_UNITS)
+
+
+def sync_user_target_alerts(user):
+    """
+    Synchronize existing system 'High Electricity Consumption Alert' notifications
+    whenever a user changes their monthly target (non-destructive: deactivates stale
+    alerts instead of deleting records, and updates active messages to the new target).
+    """
+    target = get_user_monthly_target(user)
+    prefix = "High Electricity Consumption Alert – "
+    existing_alerts = Notification.query.filter(
+        Notification.target_user_id == user.id,
+        Notification.is_system.is_(True),
+        Notification.title.like(f"{prefix}%"),
+    ).all()
+
+    user_readings = (
+        MeterReading.query.filter_by(user_id=user.id)
+        .order_by(MeterReading.billing_year.desc(), MeterReading.billing_month.desc())
+        .all()
+    )
+    by_period = {r.period_label: r for r in user_readings}
+
+    changed = False
+    for alert in existing_alerts:
+        period_str = alert.title.replace(prefix, "", 1).strip()
+        reading = by_period.get(period_str)
+        if not reading:
+            continue
+        units = float(reading.units_consumed)
+        if units < target:
+            if alert.is_active:
+                alert.is_active = False
+                changed = True
+        else:
+            bill_total = reading.bill.total_amount if reading.bill else 0.0
+            new_msg = (
+                f"Your usage for {reading.period_label} is {units:.1f} kWh, which crossed your monthly "
+                f"target of {target:.0f} kWh (estimated bill ₹{bill_total:.2f}). "
+                f"Check personalized saving tips to lower next month's slab charges."
+            )
+            if alert.message != new_msg or not alert.is_active:
+                alert.message = new_msg
+                alert.is_active = True
+                changed = True
+
+    if changed:
+        db.session.commit()
+
+    # If the user lowered their target below their latest reading, ensure an alert exists
+    if user_readings and user_readings[0].bill:
+        evaluate_and_create_alerts(user, user_readings[0], user_readings[0].bill)
+
+
 def evaluate_and_create_alerts(user, reading: MeterReading, bill: Bill):
     """
     Analyze a newly added or updated meter reading and create high-consumption
@@ -217,7 +276,7 @@ def evaluate_and_create_alerts(user, reading: MeterReading, bill: Bill):
     """
     created_alerts = []
     units = float(reading.units_consumed)
-    budget = float(user.monthly_budget_units or Config.HIGH_USAGE_THRESHOLD_UNITS)
+    budget = get_user_monthly_target(user)
     period = reading.period_label
 
     # 1. Very high usage alert
@@ -401,7 +460,7 @@ def generate_saving_suggestions(user, readings: list, bills: list) -> list:
     latest = readings[0]
     avg_units = sum(r.units_consumed for r in readings) / len(readings)
     peak = max(readings, key=lambda r: r.units_consumed)
-    budget = float(user.monthly_budget_units or Config.HIGH_USAGE_THRESHOLD_UNITS)
+    budget = get_user_monthly_target(user)
 
     # Trend calculation
     trend_pct = 0.0
