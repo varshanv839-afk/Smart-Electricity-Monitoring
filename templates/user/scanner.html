@@ -29,7 +29,7 @@
     <div class="col-lg-5">
         <div class="panel-card p-4 h-100">
             <h5 class="fw-bold mb-1"><i class="bi bi-camera-fill text-primary me-2"></i>Upload or Capture Meter Photo</h5>
-            <p class="small text-muted mb-3">Supports <strong>JPG, JPEG, PNG</strong> up to <strong>8 MB</strong>. Works with mobile rear cameras.</p>
+            <p class="small text-muted mb-3">Supports <strong>JPG, JPEG, PNG, WEBP</strong> up to <strong>10 MB</strong>. Works with mobile rear cameras &amp; all LCD meter types.</p>
 
             <form method="POST" action="{{ url_for('scanner.upload_and_scan') }}" enctype="multipart/form-data" id="scanUploadForm">
                 <!-- Preview Box -->
@@ -51,7 +51,7 @@
                     <label class="btn btn-eco btn-sm flex-fill mb-0" for="meterCameraInput">
                         <i class="bi bi-camera me-1"></i>Use Camera
                     </label>
-                    <input type="file" class="d-none" id="meterPhotoInput" name="meter_photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+                    <input type="file" class="d-none" id="meterPhotoInput" name="meter_photo" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
                     <input type="file" class="d-none" id="meterCameraInput" accept="image/*" capture="environment">
                 </div>
 
@@ -330,8 +330,8 @@ document.addEventListener("DOMContentLoaded", () => {
     function showSelected(inputEl) {
         if (!inputEl.files || !inputEl.files[0]) return;
         const file = inputEl.files[0];
-        if (file.size > 8 * 1024 * 1024) {
-            alert("Selected image exceeds the 8 MB limit.");
+        if (file.size > 10 * 1024 * 1024) {
+            alert("Selected image exceeds the 10 MB limit.");
             inputEl.value = "";
             return;
         }

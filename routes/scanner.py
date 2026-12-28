@@ -156,14 +156,26 @@ def upload_and_scan():
     user = get_current_user()
     file_obj = request.files.get("meter_photo")
     if not file_obj or not file_obj.filename:
-        flash("Please select or capture a meter photo (JPG, JPEG, or PNG).", "danger")
+        flash("Please select or capture a meter photo (JPG, JPEG, PNG, or WEBP).", "danger")
         return redirect(url_for("scanner.scanner"))
 
     orig_name = secure_filename(file_obj.filename)
     ext = _allowed_extension(orig_name)
     if not ext:
-        flash("Invalid file format. Only JPG, JPEG, and PNG images are allowed.", "danger")
-        return redirect(url_for("scanner.scanner"))
+        # Allow mobile camera blobs that sometimes lack an extension by inspecting actual content later
+        content_type = (file_obj.content_type or "").lower()
+        ct_map = {
+            "image/jpeg": "jpg",
+            "image/jpg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+        }
+        ext = ct_map.get(content_type)
+        if not ext:
+            flash("Invalid file format. Supported formats: JPG, JPEG, PNG, and WEBP.", "danger")
+            return redirect(url_for("scanner.scanner"))
+        if not orig_name:
+            orig_name = f"camera_capture.{ext}"
 
     # Measure size safely
     file_obj.seek(0, os.SEEK_END)

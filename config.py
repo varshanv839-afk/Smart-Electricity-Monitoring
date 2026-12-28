@@ -34,7 +34,7 @@ class Config:
 
     # AI Meter Photo Scanner upload security settings
     METER_UPLOAD_FOLDER = os.path.join(BASE_DIR, "instance", "meter_uploads")
-    ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png"}
-    MAX_CONTENT_LENGTH = 8 * 1024 * 1024  # 8 MB max upload size
+    ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+    MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB max upload size (handles high-res mobile photos)
     OCR_LOW_CONFIDENCE_THRESHOLD = 70.0
-    BLUR_VARIANCE_THRESHOLD = 60.0
+    BLUR_VARIANCE_THRESHOLD = 50.0
